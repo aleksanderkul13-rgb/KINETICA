@@ -1,0 +1,19 @@
+{
+  "name": "kinetica-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests/physics.mjs && node tests/dynamics.mjs && node tests/robot.mjs && node tests/contacts.mjs && node tests/hands.mjs && node tests/reflexes.mjs && node tests/evasion.mjs && node tests/damage.mjs && node tests/rover.mjs && node tests/mind.mjs && node tests/navigation.mjs && node tests/perception.mjs && node tests/designer.mjs && node tests/invention.mjs",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.19.3",
+    "@fontsource/manrope": "5.3.2",
+    "@fontsource/rajdhani": "5.3.1",
+    "esbuild": "0.25.10",
+    "playwright-core": "1.55.0",
+    "three": "0.180.0"
+  }
+}

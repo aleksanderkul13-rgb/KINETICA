@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KINETICA • Ангар 01</title>
+<style>/*STYLES*/</style>
+</head><body>
+<div id="boot"><b>KINETICA</b><div>Запускаем физику</div></div>
+<canvas id="view" aria-label="Испытательный ангар. Вращение камеры правой кнопкой мыши"></canvas>
+<div id="hud">
+ <header>
+  <div class="brand glass"><svg viewBox="0 0 42 36" width="38" height="32"><path fill="#ff813f" d="M1 34 12 2h10L11 34zM17 18 32 2h10L27 18l7 16H23z"/></svg><strong>KINETICA</strong><i></i><span>АНГАР 01</span></div>
+  <div class="time glass">
+   <button id="pause" data-i="pause" title="Пауза · Пробел"></button>
+   <button id="advance" data-i="advance" title="Один шаг физики · 1/60 с · Точка" aria-label="Один шаг физики" hidden></button><i></i>
+   <div id="speeds"><button data-rate="0.25">¼×</button><button data-rate="0.5">½×</button><button class="on" data-rate="1">1×</button><button data-rate="2">2×</button></div><i></i>
+   <button data-i="restart" id="restart" title="Вернуть исходную сцену"></button>
+  </div>
+  <div class="actions glass"><span id="fps"></span><i></i><button id="saves" data-i="save" title="Сцены и файлы"></button><button id="options" data-i="sliders" title="Настройки мира"></button><button id="help" data-i="help" title="Как играть · H"></button></div>
+ </header>
+ <nav id="toolbar" class="glass"></nav>
+ <aside class="glass" id="inspect"></aside>
+ <div id="toast" role="status"></div>
+ <div id="guide"></div>
+ <footer>
+  <div class="glass" id="rack"></div>
+  <div id="quick"><span><kbd>ПКМ</kbd> Обзор</span><span><kbd>WASD</kbd> Камера</span><span><kbd>Пробел</kbd> Пауза</span><span><kbd>H</kbd> Помощь</span></div>
+ </footer>
+ <div id="target"></div>
+</div>
+<dialog id="modal" class="glass"><div id="modalTitle"></div><div id="modalBody"></div></dialog>
+<input type="file" id="upload" accept=".json,application/json" hidden>
+<pre hidden id="licenses">LICENSES</pre>
+<script>/*GAME*/</script></body></html>

@@ -1,0 +1,32 @@
+const shapes={
+ spring:'M12 2v3L4 7l16 3-16 4 16 3-8 2v3',
+ rope:'M3 5a2 2 0 1 1 4 0 2 2 0 1 1-4 0M17 5a2 2 0 1 1 4 0 2 2 0 1 1-4 0M5 7c0 17 14 17 14 0',
+ advance:'M6 4l10 8-10 8zM19 4v16',
+ cursor:'M4 3l6 17 2.4-7.5L20 10z',
+ hand:'M6 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v7c0 5-2 7-6 7H9c-2 0-3-1-4-3l-3-5c-1-2 1-3 2-2l2 2',
+ move:'M2 12h20m-3-3 3 3-3 3M5 9l-3 3 3 3m7-13v20M9 5l3-3 3 3M9 19l3 3 3-3',
+ rotate:'M20 6v5h-5m5 0a8 8 0 1 0-1.6 6M10 12h4m-2-2v4',
+ weld:'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 4a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
+ hinge:'M10 8V5a3 3 0 0 0-6 0v9m12 0h3a3 3 0 0 1 0 6H8a5 5 0 1 1 5-5v1M6.5 15a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0',
+ pin:'M14 3l7 7-4 1-4 5-5-5 5-4zM10.5 13.5 3 21',
+ trash:'M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7',
+ undo:'M3 10h11a6 6 0 0 1 0 12h-2M9 4l-6 6 6 6',
+ grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ pause:'M8 5v14m8-14v14',play:'M6 4v16l13-8z',
+ restart:'M4 5v6h6M4 11a8 8 0 1 1 2 7',
+ save:'M4 3h13l4 4v14H3V3zM7 3v6h9V3M7 21v-8h10v8',
+ sliders:'M3 7h3m4 0h11M3 17h11m4 0h3M6 5h4v4H6zM14 15h4v4h-4z',
+ help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 14m0 3v.2',
+ robot:'M6 6h12a2 2 0 0 1 2 2v10H4V8a2 2 0 0 1 2-2M12 6V3M2 11v4m20-4v4M8 11v2m8-2v2M8 21h8',
+ gyro:'M22 12c0 3-4 5-10 5S2 15 2 12s4-5 10-5 10 2 10 5zM17 12c0 6-2 10-5 10s-5-4-5-10S9 2 12 2s5 4 5 10zM12 12h.1',
+ power:'M12 2v9M7 5a9 9 0 1 0 10 0',close:'M5 5l14 14M19 5 5 19',
+ impulse:'M3 8h6l-4 8h6m1-12 8 8-8 8M2 12h2',bolt:'M14 2 4 14h7l-1 8 10-13h-7z',
+ focus:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0',
+ box:'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10',
+ arrow:'M9 5l7 7-7 7',expand:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5',
+ plus:'M12 4v16M4 12h16',file:'M5 3h10l4 4v14H5zM9 13h6m-3-3v6',
+ eye:'M2 12Q12 -3 22 12 12 27 2 12zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+};
+export function icon(name,size=20){
+ return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(name==='pause'?4:1.75)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+shapes[name]+'"/></svg>';
+}
