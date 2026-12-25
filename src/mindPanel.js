@@ -16,7 +16,7 @@ function chooseColor(id,cb){
 const choice=(id,options,value)=>'<select id="'+id+'"><option value="auto">Авто</option>'+
   Object.entries(options).map(([k,[label]])=>'<option value="'+k+'" '+(value===k?'selected':'')+'>'+label+'</option>').join('')+'</select>';
 
-export function mindPanel({mind,robot,lab,invent,remember,showModal,select,paint,btn,toggle,line,modal,toast,command}){
+export function mindPanel({mind,robot,lab,storage,invent,remember,showModal,select,paint,btn,toggle,line,modal,toast,command}){
   const prefs=mind.settings;
   const radio=document.createElement('div');
   radio.id='radio';radio.className='glass';radio.hidden=true;
@@ -31,6 +31,7 @@ export function mindPanel({mind,robot,lab,invent,remember,showModal,select,paint
   }
   function set(key,value){
     remember();mind.configure({[key]:value});
+    if(key==='create')try{storage?.setItem('kinetica_fabrication',value?'1':'0')}catch{}
     if($('smart'))select(robot);
   }
   function bind(o){
@@ -125,6 +126,8 @@ export function mindPanel({mind,robot,lab,invent,remember,showModal,select,paint
       (report.senses.eta?' · сближение через '+report.senses.eta.toFixed(1)+' с':'')+'</small>'+
       '<small>Разрешает менять и разбирать постройки. V передаёт управление тебе. Ctrl+Z отменяет последнее действие.</small>'+
       btn('labMenu','Изобретения',null,'wide')+
+      line('Создавать детали',toggle('fabricate',prefs.create,'Создавать недостающие детали'))+
+      '<small>К‑01 может изготавливать детали и ступени до общего лимита сцены.</small>'+
       line('Реплики',toggle('speech',prefs.talk,'Реплики'))+
       line('Регенерация',toggle('regen',prefs.regen,'Регенерация'))+
       '<small id="regenHelp">Полный ремонт за 3,3 с после удара. '+(robot.mechanics.enabled?'Повреждения включены.':'Активируется вместе с повреждениями.')+'</small><hr>'+
@@ -134,6 +137,9 @@ export function mindPanel({mind,robot,lab,invent,remember,showModal,select,paint
       '<small id="toolTip"></small>'+swatches(true)+
       '<small>А — окраска по стилю. Выбери цвет, чтобы закрепить его.</small><hr>'+
       '<b>Поручить сборку</b><div class="controls">'+btn('tower','Башня · 2 груза')+btn('axle','Мотор + колесо')+'</div>'+
+      btn('stack','Башня · 4 груза без сварки',null,'wide')+
+      btn('rideTest','Испытать тележку и прокатиться',null,'wide')+
+      btn('cart','Собрать тележку · плита, 4 мотора и 4 колеса',null,'wide')+
       btn('stabilizerJob','Гироплатформа · плита + гироскоп',null,'wide')+
       '<small>Задание включает интеллект. Для других действий выбери деталь → «Задание К-01».</small>'+
       '<div id="journal"><b>Журнал · изучено '+report.scans+' · собрано '+report.builds+'</b></div></div>');
@@ -141,7 +147,7 @@ export function mindPanel({mind,robot,lab,invent,remember,showModal,select,paint
     for(const text of mind.log.slice(0,6)){
       const p=document.createElement('small');p.textContent=text;$('journal').append(p);
     }
-    for(const [id,key] of [['autoBot','on'],['speech','talk'],['regen','regen']]){
+    for(const [id,key] of [['autoBot','on'],['fabricate','create'],['speech','talk'],['regen','regen']]){
       const button=$(id);
       button.onclick=()=>{
         set(key,!prefs[key]);button.classList.toggle('on',prefs[key]);button.setAttribute('aria-checked',prefs[key]);
@@ -159,7 +165,7 @@ export function mindPanel({mind,robot,lab,invent,remember,showModal,select,paint
     tooltip();
     for(const [id,key] of [['style','style'],['module','tool']])$(id).onchange=e=>{set(key,e.target.value);tooltip()};
     chooseColor(prefs.color,key=>set('color',key));
-    for(const id of ['tower','axle'])$(id).onclick=()=>{remember();modal.close();command(id)};
+    for(const id of ['tower','axle','cart','stack','rideTest'])$(id).onclick=()=>{remember();modal.close();command(id)};
     $('stabilizerJob').onclick=()=>{remember();modal.close();command('stabilizer')};
   }
   function update(){

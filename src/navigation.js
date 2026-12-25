@@ -20,10 +20,21 @@ const steps=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
 export function survey(objects,origin){
   const solid=new Uint8Array(count),matrix=new Matrix4(),bounds=[];
   const onDeck=origin.y>1.62&&Math.hypot(origin.x,origin.z)<3.45;
+  const heights=new Float32Array(count);
+  const stairs=objects.some(o=>o.fixed&&o.data?.step===true);
   for(const o of objects){
     const deck=o.type==='deck';
     const p=o.collider.translation(),s=o.size||parts[o.type][1];
     bounds.push({o,p,r2:(s[0]**2+s[1]**2+s[2]**2)*.25+.001});
+    if(stairs&&(deck||o.fixed&&o.data?.step===true)){
+      const inv=q(o.body.rotation()).invert(),d=new V();
+      for(let i=0;i<count;i++){
+        d.set(xOf(i)-p.x,0,zOf(i)-p.z).applyQuaternion(inv);
+        if(deck?d.length()<3:Math.abs(d.x)<=s[0]/2&&Math.abs(d.z)<=s[2]/2)
+          heights[i]=Math.max(heights[i],p.y+s[1]/2);
+      }
+      continue;
+    }
     if(o.type==='base'||deck&&onDeck)continue;
     const m=matrix.makeRotationFromQuaternion(q(o.body.rotation())).elements;
     const extent=(a,b,c)=>(Math.abs(a)*s[0]+Math.abs(b)*s[1]+Math.abs(c)*s[2])*.5;
@@ -40,7 +51,10 @@ export function survey(objects,origin){
     for(let j=lo(p.z);j<=hi(p.z);j++)for(let i=lo(p.x);i<=hi(p.x);i++){
       const x=(i-half)*cell-p.x,z=(j-half)*cell-p.z;
       const a=Math.max(0,Math.abs(c*x+u*z)-w),b=Math.max(0,Math.abs(c*z-u*x)-d);
-      if(deck?x*x+z*z<r*r:a*a+b*b<pad*pad)solid[j*N+i]=1;
+      // Рядом с роботом запас меньше, иначе он запирает сам себя.
+      const near=Math.hypot((i-half)*cell-origin.x,(j-half)*cell-origin.z)<.95;
+      const edge=near?.4:pad,round=near?3.1:r;
+      if(deck?x*x+z*z<round*round:a*a+b*b<edge*edge)solid[j*N+i]=1;
     }
   }
   // Use a conservative bounding sphere before crossing into Rapier. This
@@ -61,9 +75,12 @@ export function survey(objects,origin){
   solid[start]=0;
   function clear(a,b){
     const n=Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.12);
+    let last=index(a.x,a.z);
     for(let k=1;k<=n;k++){
       const x=a.x+(b.x-a.x)*k/n,z=a.z+(b.z-a.z)*k/n;
-      if(inside(x,z)&&solid[index(x,z)])return false;
+      const i=index(x,z);
+      if(inside(x,z)&&(solid[i]||heights[i]-heights[last]>.21))return false;
+      last=i;
     }
     return true;
   }
@@ -77,7 +94,7 @@ export function survey(objects,origin){
       const i=queue[head],x=i%N;
       for(const [a,b] of steps){
         const j=i+a+b*N;
-        if(x+a<0||x+a>=N||j<0||j>=count||parent[j]!==-1||solid[j])continue;
+        if(x+a<0||x+a>=N||j<0||j>=count||parent[j]!==-1||solid[j]||heights[j]-heights[i]>.21)continue;
         if(a&&b&&(solid[i+a]||solid[i+b*N]))continue;
         parent[j]=i;cost[j]=cost[i]+1;queue[tail++]=j;
       }
@@ -95,7 +112,7 @@ export function survey(objects,origin){
         const px=xOf(i),pz=zOf(i),gap=Math.hypot(px-goal.x,pz-goal.z);
         const rank=cost[i]+.35*Math.hypot(px-origin.x,pz-origin.z)+.1*gap;
         if(gap>radius-.24||rank>=score)continue;
-        eye.set(px,onDeck&&Math.hypot(px,pz)<3?2.8:1.9,pz);
+        eye.set(px,onDeck&&Math.hypot(px,pz)<3?2.8:1.9+heights[i],pz);
         if(target&&(!sight(eye,target,partner)||partner&&!sight(eye,partner,target)))continue;
         best=i;score=rank;
       }
@@ -114,5 +131,5 @@ export function survey(objects,origin){
     }
     return {points,length};
   }
-  return {route,clear,sight};
+  return {route,clear,sight,height:p=>heights[index(p.x,p.z)]};
 }

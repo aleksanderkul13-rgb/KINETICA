@@ -15,6 +15,8 @@ import {validDamage} from './mechanics.js';
 import {icon} from './icons.js';
 import {openSketch,customModel,validateSketch} from './sketch.js';
 import {buildRover} from './rover.js';
+import {missions,tracker} from './missions.js';
+import {createMemory} from './memory.js';
 import {throws,aimed,trajectory,trialView,observeThrow} from './guardTrial.js';
 import {configureWorld,driveBearing,shaftSpeed,rebuildSuspension} from './physics.js';
 import {pullAtPoint,sampleMotion,renderPose,windLoad,kineticEnergy,surfaces,setSurface} from './dynamics.js';
@@ -96,7 +98,7 @@ async function start(){
  tether.visible=false;tether.frustumCulled=false;scene.add(tether);
  const grip=new T.Mesh(pinGeo,pinMaterials.hinge);
  grip.scale.setScalar(.68);tether.add(grip);
- let atBeam=false,atFloor=false,atSprings=false,followFall=false,followMind=false,firstAnchor=null;
+ let atBeam=false,atFloor=false,atSprings=false,followFall=false,followMind=false,mindWasOn=false,firstAnchor=null;
  let guardTrial=null,reading=null,nextShove=null;
  const floorStart=V3(-6,.025,5.6);
  const shoveAngles={forward:0,back:PI,left:PI/2,right:-PI/2};
@@ -131,7 +133,8 @@ async function start(){
      if(delivery){focus.copy(center).add(V3(0,1.1,0));az=.54;elev=.34;zoom=10;return}
      focus.copy(center).add(V3(0,1.8,-1.05));az=.83;elev=.24;zoom=8.9;
    }});
- const mind=createMind({robot,objects,links,remember,split,paint,kit,lab,voice,
+ const mind=createMind({spawn,drop,detach,robot,objects,links,remember,split,paint,kit,lab,voice,
+   memory:createMemory(storage),
    connect:(a,b,...args)=>{
      connect(a,b,...args);sound(args[0]==='weld'?'weld':'latch',1,1,a.body.translation());
      if(selected===a||selected===b)select(selected);
@@ -239,7 +242,9 @@ async function start(){
    a.lineDistance.needsUpdate=true;
  }
  function clear(){
+   mind.cancelCart();
    routeTrial=hearingTrial=false;
+   mission=null;ring.visible=false;
    voice.reset();
    lab.reset();
    drag=null;followFall=false;reading=nextShove=null;switchTool('cursor');drive(false);
@@ -248,7 +253,9 @@ async function start(){
  }
  function initial(trial=''){
    clear();
-   mind.reset();
+   let create=mind.settings.create;
+   try{const saved=storage?.getItem('kinetica_fabrication');if(saved!=null)create=saved==='1'}catch{}
+   mind.reset({create});
    roller.force=2.6;roller.aim='camera';turnAxis='y';axis='x';
    settings=defaultSettings();configureWorld(world,settings);
    base=spawn('base',V3(0,.36,0),new Q(),{fixed:true});
@@ -320,7 +327,24 @@ async function start(){
    if(followMind)toast('Камера следует за К-01 · WASD для свободного обзора');
    focus.copy(o.body.translation());zoom=clamp(zoom,4.8,9.5);
  }
+ // Табличка над головой: три лучших дела и их очки.
+ const tag=document.createElement('div');
+ tag.id='thoughts';tag.className='glass';$('hud').append(tag);
+ function showThoughts(){
+   const list=mind.report().thoughts,p=robot.root.position.clone();
+   p.y+=1.45;p.project(camera);
+   tag.hidden=!mind.settings.on||driver||!list.length||p.z>1;
+   if(tag.hidden)return;
+   tag.style.left=(p.x+1)*innerWidth/2+'px';
+   tag.style.top=(1-p.y)*innerHeight/2+'px';
+   const html=list.map((t,i)=>i?'<span>'+t.title+' · '+t.score+'</span>':
+     '<b>'+t.title+(t.score===undefined?'':' · '+t.score)+'</b>').join('');
+   if(tag.innerHTML!==html)tag.innerHTML=html;
+ }
  function cameraStep(elapsed){
+   const mindOn=mind.settings.on;
+   if(mindOn&&!mindWasOn&&!routeTrial&&!hearingTrial)followMind=true;
+   mindWasOn=mindOn;
    if(driver){
      focus.copy((car?.frame||robot).root.position);focus.y+=.34;
    }else if(!modal.open){
@@ -330,7 +354,9 @@ async function start(){
      if(drag?.kind==='pan'||n.lengthSq())followFall=followMind=false;
      if(!mind.settings.on||placing)followMind=false;
      if(followMind){
-       focus.lerp(robot.root.position,1-Math.exp(-elapsed*5)).clamp(worldMin,worldLimit);
+       const site=mind.worksite;
+       const target=site?robot.root.position.clone().lerp(site,.46):robot.root.position;
+       focus.lerp(target,1-Math.exp(-elapsed*5)).clamp(worldMin,worldLimit);
      }else if(followFall&&(robot.fallen||robot.balance.phase==='Ловит баланс'||robot.balance.phase==='Меняет опору')){
        const p=robot.root.position;
        const target=V3(p.x,clamp(.57+.43*p.y,.72,1.08),p.z);
@@ -351,7 +377,8 @@ async function start(){
      }
      camera.rotation.order='YXZ';camera.rotation.set(-elev,az,0);
    }else{
-     let distance=driver?4.7:zoom;
+     const site=followMind&&!driver&&mind.worksite;
+     let distance=driver?4.7:site?Math.max(zoom,site.distanceTo(robot.root.position)*1.25+3):zoom;
      const delta=new V(Math.sin(az)*Math.cos(elev),Math.sin(elev),Math.cos(az)*Math.cos(elev));
      for(const k of ['x','y','z']){
        const bound=k==='y'?(delta.y>0?10.3:.16):Math.sign(delta[k])*13.23;
@@ -363,6 +390,7 @@ async function start(){
    followingHead=eye&&!car;
    robot.eye.parent.visible=!followingHead;
    camera.updateMatrixWorld();
+   showThoughts();
  }
  function direction(){
    const key=key=>Number(keyset.has('Key'+key));
@@ -372,6 +400,7 @@ async function start(){
    if(on&&!vehicle&&!robot.powered){toast('Включи питание робота');return}
    if(on&&!vehicle&&robot.fault){toast(robot.fault+' · требуется ремонт');return}
    if(on&&!driver){
+     mind.cancelCart();
      car=vehicle;
      az=car?heading(car.frame)-PI:robot.yaw-PI;
      switchTool('cursor');select(car?.frame||robot);setPause(false)
@@ -463,13 +492,14 @@ async function start(){
    }
    if(settings.wind)for(const p of robot.mechanics.parts)windLoad(p.body,p.size,settings.wind,dt);
    const self=driver&&!car;
-   const intent=mind.step(dt,self,!!(drag?.obj||firstLink||placing||car));
+   const intent=mind.step(dt,self,drag?.obj||firstLink||car?.frame||null,!!car);
    robot.step(dt,self?direction():intent,self?(first?az+PI:undefined):mind.yaw,mind.attention);
    if(driver&&!car&&robot.fault){drive(false);toast(robot.fault+' · требуется ремонт')}
    for(const item of objects)if(item.body.isDynamic())sampleMotion(item.body);
    for(const p of robot.mechanics.parts)if(p.debris)sampleMotion(p.debris.body);
    world.step();
    voice.physics(world,robot,objects);
+   missionStep();
    reading?.sample(dt);
  }
  function sync(alpha=1){
@@ -643,7 +673,7 @@ async function start(){
  }
  const click=(id,fn)=>{$(id).onclick=fn};
  const roller={force:2.6,aim:'camera'};
- const aiUI=mindPanel({mind,robot,lab,remember,showModal,select,paint,btn,toggle,line,modal,toast,
+ const aiUI=mindPanel({mind,robot,lab,storage,remember,showModal,select,paint,btn,toggle,line,modal,toast,
    invent:(goal,options)=>{drive(false);switchTool('cursor');select(robot);
      if(!robot.powered||robot.fault||robot.fallen)return toast('Сначала поставь исправного К-01 на ноги');
      if(mind.invent(goal,options))setPause(false);
@@ -980,12 +1010,33 @@ async function start(){
  }
  function cursorAt(e){cursor.x=e.clientX;cursor.y=e.clientY}
  view.oncontextmenu=e=>e.preventDefault();
+ const fingers=new Map();
+ let tap=null,multi=false;
+ function gesture(){
+   const [a,b]=fingers.values();
+   return {x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2,
+     span:Math.max(8,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))};
+ }
  view.onpointerdown=e=>{
+   if(modal.open)return;
+   if(e.pointerType!=='touch'){
+     if(!fingers.size)press(e);
+     return;
+   }
+   if(drag&&!fingers.size)return;
+   view.setPointerCapture(e.pointerId);
+   fingers.set(e.pointerId,e);
+   if(fingers.size===1)tap=e;
+   else{tap=null;drag=null;multi=true}
+ };
+ function press(e){
    if(drag||modal.open)return;
    if(driver&&!car&&e.button===0&&!paused&&mind.report().tool!=='bare'){
      cursorAt(e);mind.fire(pick(robot)?.item);return;
    }
-   cursorAt(e);view.setPointerCapture(e.pointerId);
+   cursorAt(e);
+   if(e.pointerType!=='touch')view.setPointerCapture(e.pointerId);
+   else if(placing)preview();
    if(e.button===2||e.button===1||driver){
      drag={kind:e.button===1&&!driver?'pan':'orbit',x:e.clientX,y:e.clientY};return;
    }
@@ -1009,6 +1060,24 @@ async function start(){
    }
  };
  view.onpointermove=e=>{
+   if(e.pointerType==='touch'){
+     if(!fingers.has(e.pointerId))return;
+     const before=fingers.size===2?gesture():null;
+     fingers.set(e.pointerId,e);
+     if(multi){
+       if(before&&!modal.open){
+         const now=gesture();
+         az-=(now.x-before.x)*.006;
+         elev=clamp(elev+(now.y-before.y)*.005,first?-1.35:-1.22,1.52);
+         zoom=clamp(zoom*before.span/now.span,.78,23);
+       }
+       return;
+     }
+     if(tap){
+       if(Math.hypot(e.clientX-tap.clientX,e.clientY-tap.clientY)<6)return;
+       press(tap);tap=null;
+     }
+   }else if(fingers.size)return;
    cursorAt(e);
    if(placing&&!drag)preview();
    if(!drag)return;
@@ -1056,7 +1125,15 @@ async function start(){
      }
    }
  }
- view.onpointerup=view.onpointercancel=view.onlostpointercapture=()=>{drag=null};
+ view.onpointerup=view.onpointercancel=view.onlostpointercapture=e=>{
+   if(e.pointerType==='touch'){
+     if(!fingers.delete(e.pointerId))return;
+     if(tap&&e.type==='pointerup')press(tap);
+     tap=null;
+     if(!fingers.size)multi=false;
+   }else if(fingers.size)return;
+   drag=null;
+ };
  view.onwheel=e=>{
    e.preventDefault();const step=Math.sign(e.deltaY);
    if(drag?.kind==='pull'){
@@ -1109,6 +1186,32 @@ async function start(){
     '<b>Проверь физику</b><p>Потяни балку за конец. У детали можно сменить покрытие и сравнить отскок. Для пружины (B) или троса (T) укажи по одной точке на двух деталях. Настрой длину у любой из них. Готовый опыт «Две пружины» находится в меню с дискетой. На паузе клавиша «.» продвигает время на 1/60 с.</p><hr>'+
     [['ЛКМ','Выбрать или тянуть'],['Колесо','Масштаб или высота новой детали'],['ПКМ / СКМ','Обзор / перемещение'],['WASD · Q E','Камера · высота'],['1–7 · Shift','Деталь · ставить серией'],['8','Тележка с четырьмя моторами'],['R · X Y Z','Поворот · выбор оси'],['J · L · P','Сварка · шарнир · фиксатор'],['G · F','Сетка · фокус'],['V · C','Управлять · вид от первого лица'],['Shift','Прыжок робота'],['Пробел','Пауза'],['Ctrl Z · Esc','Отменить · выход из инструмента']].map(([k,t])=>line('<kbd>'+k+'</kbd>',t)).join(''));
  }
+ // Миссии. Кольцо на полу показывает, куда ставить ящик.
+ let mission=null;
+ const ring=new T.Mesh(new T.RingGeometry(.93,1,48),
+   new T.MeshBasicMaterial({color:0xff813f,toneMapped:false}));
+ ring.rotation.x=-PI/2;ring.visible=false;scene.add(ring);
+ function startMission(id){
+   modal.close();remember(true);initial();
+   const m=missions[id];
+   mission=tracker(m,objects.length);
+   ring.visible=!!m.target;
+   if(m.target){
+     ring.position.set(m.target.x,.05,m.target.z);ring.scale.setScalar(m.target.r);
+     focus.set(-1.6,.6,-3.9);az=.1;elev=.86;zoom=11;
+   }
+   setPause(false);toast(m.title+' · '+m.hint);
+   m.start?.({mind,objects},m);
+ }
+ function missionStep(){
+   const win=mission?.step(dt,{objects,links});
+   if(!win)return;
+   const {title}=mission.mission;
+   mission=null;ring.visible=false;
+   showModal('Миссия пройдена','<b>'+title+'</b><p>'+
+     '★'.repeat(win.stars)+'☆'.repeat(3-win.stars)+'</p><p>Время: '+win.time+
+     ' с. Новых деталей: '+win.used+'.</p>');
+ }
  function saveUI(){
    showModal('Сцена ангара','Сохраняются детали, их положение, соединения и настройки мира. При загрузке движение начнётся с нулевой скорости, робот восстановит позу.'+
     btn('save','Сохранить в браузере','save','wide primary')+btn('load','Загрузить из браузера','restart','wide')+'<hr>'+
@@ -1117,7 +1220,10 @@ async function start(){
     btn('springTrial','Две пружины','spring','wide')+btn('gripTrial','Испытание с перекладиной','robot','wide')+
      btn('floorTrial','Падение на пол','impulse','wide')+
      btn('routeTrial','Обход преграды','robot','wide')+
-     btn('hearingTrial','Шум за стеной','robot','wide'));
+     btn('hearingTrial','Шум за стеной','robot','wide')+
+     '<hr><b>Миссии</b>'+Object.entries(missions).map(([id,m])=>
+       btn('mission-'+id,m.title,'focus','wide')).join(''));
+   for(const id of Object.keys(missions))click('mission-'+id,()=>startMission(id));
    for(const id of ['gripTrial','floorTrial','springTrial','guardTrial','routeTrial','hearingTrial'])click(id,()=>{
      modal.close();remember(true);initial(id);
      if(hearingTrial){
@@ -1244,6 +1350,7 @@ async function start(){
  if(location.search.includes('check=1'))window.lab={
    ready:true,
    project:(x,y,z)=>{let p=V3(x,y,z).project(camera);return [(p.x+1)*innerWidth/2,(1-p.y)*innerHeight/2]},
+   camera:()=>({az,elev,zoom,touches:fingers.size,drag:drag?.kind}),
    report:()=>({fps:$('fps').textContent,draws:renderer.info.render.calls,tris:renderer.info.render.triangles,
      fallen:robot.fallen,balance:{...robot.balance},joints:world.impulseJoints.len(),mind:mind.report(),lab:lab.report(),audio:voice.report(),
      state:robot.state,feet:robot.feet().toArray(),powered:robot.powered,bodies:robot.bodies.length,driver,first,paused,rate,tool,tilt:tilt(deck),selected:name(selected),...snapshot(),

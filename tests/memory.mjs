@@ -1,0 +1,11 @@
+import {createMemory} from '../src/memory.js';
+import assert from 'node:assert/strict';
+let data='{"forge":{"yes":"broken"}}';
+const store={getItem:()=>data,setItem:(key,value)=>{data=value}};
+let m=createMemory(store);
+assert.equal(m.trust('forge'),.5);
+m.note('forge',false);m.note('forge',false);m.note('survey',true);
+m=createMemory(store);
+assert.equal(m.trust('forge'),.25);
+assert.equal(m.trust('survey'),2/3);
+assert.doesNotThrow(()=>createMemory({getItem(){throw Error()},setItem(){throw Error()}}).note('paint',true));

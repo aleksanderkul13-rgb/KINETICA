@@ -38,9 +38,9 @@ export function intercept(here,velocity,at,speed,s,gravity){
 }
 export function senses(robot,objects,gravity){
   const memory=new Map(),inView=new Set(),motion=new Map(),ownNoise=new WeakMap();
-  let time=0,next=0,heard=null,threat=null,quiet=0;
+  let mute=0,time=0,next=0,heard=null,threat=null,quiet=0;
   function reset(){
-    memory.clear();motion.clear();inView.clear();time=next=quiet=0;heard=threat=null;
+    memory.clear();motion.clear();inView.clear();mute=time=next=quiet=0;heard=threat=null;
   }
   function forget(o){memory.delete(o);inView.delete(o);motion.delete(o);if(threat?.o===o)threat=null}
   function hear(point,power,kind='impact',source){
@@ -61,7 +61,7 @@ export function senses(robot,objects,gravity){
     for(const o of objects){
       if(o.fixed||o.type==='deck'||o.type==='base'||o.experiment)continue;
       const speed=v(o.body.linvel()),last=motion.get(o);motion.set(o,speed);
-      if(!(ownNoise.get(o)>time)&&last&&last.lengthSq()>1.4&&speed.distanceToSquared(last)>1.2&&speed.dot(last)<last.lengthSq()*.78){
+      if(time>mute&&!(ownNoise.get(o)>time)&&last&&last.lengthSq()>1.4&&speed.distanceToSquared(last)>1.2&&speed.dot(last)<last.lengthSq()*.78){
         hear(v(o.body.translation()),Math.sqrt(o.mass)*speed.distanceTo(last),'impact',o);
       }
     }
@@ -86,7 +86,8 @@ export function senses(robot,objects,gravity){
     }
     if(heard&&time-heard.time>6)heard=null;
   }
-  return {reset,update,forget,hear,memory,inView,expectImpact:o=>ownNoise.set(o,time+1.6),
+  return {reset,update,forget,hear,memory,inView,expectImpact:(o,seconds=1.6)=>ownNoise.set(o,time+seconds),
+    quietFor:seconds=>{mute=time+seconds},
     get time(){return time},get threat(){return threat},get heard(){return heard},
     report:()=>({visible:inView.size,known:memory.size,eta:threat?.eta,
       sound:heard?.location.toArray(),muffled:heard?.blocked})};

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node tests/physics.mjs && node tests/dynamics.mjs && node tests/robot.mjs && node tests/contacts.mjs && node tests/hands.mjs && node tests/reflexes.mjs && node tests/evasion.mjs && node tests/damage.mjs && node tests/rover.mjs && node tests/mind.mjs && node tests/navigation.mjs && node tests/perception.mjs && node tests/designer.mjs && node tests/invention.mjs",
+    "test": "node tests/physics.mjs && node tests/dynamics.mjs && node tests/robot.mjs && node tests/contacts.mjs && node tests/hands.mjs && node tests/reflexes.mjs && node tests/evasion.mjs && node tests/damage.mjs && node tests/rover.mjs && node tests/mind.mjs && node tests/navigation.mjs && node tests/perception.mjs && node tests/designer.mjs && node tests/invention.mjs && node tests/planner.mjs && node tests/memory.mjs && node tests/cart.mjs && node tests/stack.mjs && node tests/aim.mjs && node tests/fieldwork.mjs",
     "test:browser": "node tests/browser.mjs"
   },
   "dependencies": {

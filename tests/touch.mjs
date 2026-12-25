@@ -1,0 +1,30 @@
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+const browser=await chromium.launch({channel:'msedge',headless:true});
+try{
+  const p=await browser.newPage({hasTouch:true,viewport:{width:1366,height:768}});
+  const errors=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  await p.goto(new URL('../KINETICA.html?check=1',import.meta.url).href);
+  await p.waitForFunction(()=>window.lab?.ready);
+  const c=await p.context().newCDPSession(p);
+  const send=(type,...points)=>c.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y],id)=>({x,y,id}))});
+  const read=()=>p.evaluate(()=>window.lab.camera());
+  const before=await read();
+  await send('touchStart',[490,380],[750,380]);
+  await send('touchMove',[460,420],[860,420]);
+  await send('touchEnd');
+  const after=await read();
+  console.log(before,after);
+  assert(after.az!==before.az&&after.elev!==before.elev&&after.zoom<before.zoom);
+  assert.equal(after.touches,0);
+  await p.reload();await p.waitForFunction(()=>window.lab?.ready);
+  const [x,y]=await p.evaluate(()=>window.lab.project(-4.3,.46,-1.7));
+  console.log(x,y);
+  await send('touchStart',[x,y]);
+  await send('touchMove',[x+50,y+25]);
+  assert.equal((await read()).drag,'pull');
+  await send('touchCancel');
+  assert.equal((await read()).touches,0);
+  assert.deepEqual(errors,[]);
+}finally{await browser.close()}
