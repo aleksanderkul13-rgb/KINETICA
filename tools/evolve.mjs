@@ -11,7 +11,7 @@ function score(worth,seeds,seconds){
   const previous=Math.random;
   try{
     for(const seed of seeds){
-      const s=workshop(seed,worth);
+      const s=workshop(seed,worth,'forge');
       try{
         for(let i=0;i<60*seconds;i++)s.step();
         builds+=s.builds;falls+=s.falls;

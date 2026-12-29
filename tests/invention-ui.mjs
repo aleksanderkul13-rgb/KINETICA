@@ -33,6 +33,7 @@ export default async function inventUI(page){
     await menu();await press('swing');
     await until(()=>window.lab.report().lab.total===6&&!window.lab.report().lab.active);
     await menu();await shot('memory');
+    await transferCheck(page,press);
     page.once('dialog',d=>d.accept());await press('clearLab');
     assert.equal((await read()).lab.total,0);
     await press('close');await press('restart');
@@ -64,6 +65,45 @@ export default async function inventUI(page){
   }
 }
 
+// Реальный журнал подвесок. Проверяем предпросмотр, замену без дублей и возврат старого.
+async function transferCheck(page,press){
+  const download=async()=>{
+    const event=page.waitForEvent('download');await press('exportMemory');
+    return JSON.parse(await readFile(await (await event).path(),'utf8'));
+  };
+  const upload=data=>page.locator('#memoryFile').setInputFiles({
+    name:'memory.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))
+  });
+  const first=await download();assert.equal(first.version,2);assert.equal(first.records.length,6);
+  await upload({...first,version:99});
+  await page.waitForFunction(()=>document.getElementById('archiveError')?.textContent.includes('формат'));
+  assert.deepEqual(await download(),first);
+  // Real journal tails must survive a read-only profile. Reload so an
+  // intact in-memory array cannot disguise a failed rollback on disk.
+  await upload({...first,records:[]});
+  await page.waitForSelector('#applyImport');
+  await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new DOMException('Storage full','QuotaExceededError')}});
+  await press('applyImport');
+  await page.waitForFunction(()=>document.getElementById('archiveError')?.textContent.includes('Прежний опыт сохранён'));
+  await page.reload();await page.waitForFunction(()=>window.lab?.ready);
+  await page.click('[data-rate="2"]');await press('brain');await press('labMenu');
+  assert.deepEqual(await download(),first,'Read-only import must preserve the entire profile after F5');
+  await upload({version:1,records:first.records.slice(0,2)});
+  await page.waitForSelector('#applyImport');
+  assert.equal(await page.evaluate(()=>lab.report().lab.total),6);
+  await press('applyImport');assert.equal((await download()).records.length,2);
+  await press('undoMemory');await press('applyImport');
+  assert.deepEqual(await download(),first);
+  await upload({...first,records:[]});await press('applyImport');
+  assert.equal((await download()).records.length,0);
+  for(let i=0;i<2;i++){
+    await upload(first);await press('applyImport');assert.deepEqual(await download(),first);
+  }
+  await press('undoMemory');await press('applyImport');
+  assert.equal((await download()).records.length,0);
+  await upload(first);await press('applyImport');assert.deepEqual(await download(),first);
+}
+
 // Check the shipped audio directly. No requests to a speech provider.
 async function voiceCheck(page,press,shot){
   const ids=[...Object.keys(effects),...Object.keys(lines).map(id=>'speech-'+id)];
@@ -91,12 +131,23 @@ async function voiceCheck(page,press,shot){
   assert.equal(await page.inputValue('#voiceVolume'),'100');
   await page.locator('#effectsVolume').press('End');
   await press('sound');await press('close');
-  await press('smart');
+  await press('smart');await page.evaluate(()=>window.lab.mind.configure({goal:false,invent:false})); // без базы робот начинает с осмотра
   await page.waitForFunction(()=>window.lab.report().audio.plays['speech-ready']>0);
   await page.waitForFunction(()=>window.lab.report().audio.plays.scan>0,null,{timeout:10000});
   const audio=await page.evaluate(()=>window.lab.report().audio);
   assert(audio.plays.boot>0&&audio.plays.step>0);
   assert(!await page.evaluate(()=>performance.getEntriesByType('resource').some(e=>e.name.startsWith('http'))));
+  // Серво-приводы работают, hazard вытесняет обычную реплику ещё при декодировании.
+  await page.evaluate(()=>{
+    lab.mind.say('Нашёл свободную плиту.',3,'arrival');
+    lab.mind.say('Ухожу с траектории!',3,'collision');
+    lab.mind.say('Стоит оглядеться.',3,'study');
+  });
+  await page.waitForFunction(()=>lab.report().audio.plays['speech-dodge']>0);
+  assert.notEqual((await page.evaluate(()=>lab.report().mind.line)),'Стоит оглядеться.');
+  await press('brain');await page.selectOption('#verbosity','brief');
+  assert.equal(await page.evaluate(()=>lab.mind.settings.verbosity),'brief');
+  await page.selectOption('#verbosity','normal');await press('close');
   console.log('Offline sound',audio);
   await press('restart');
 }

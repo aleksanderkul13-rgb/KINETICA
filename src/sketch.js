@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {paints} from './equipment.js';
 
 // Grid coordinates are tenths of a metre. After centring, vertices can also
 // land on half steps. The *differences* must still be whole grid steps.
@@ -25,7 +26,8 @@ function isConvex(points) {
 export function validateSketch(data) {
   const points = data?.points;
   if (!Array.isArray(points) || points.length < 3 || points.length > maxPoints ||
-      !Number.isFinite(data.depth) || data.depth < 0.1 || data.depth > 1) return false;
+      !Number.isFinite(data.depth) || data.depth < 0.1 || data.depth > 1 ||
+      data.tone!==undefined && !(typeof data.tone==='string' && Object.hasOwn(paints,data.tone))) return false;
   for (const p of points) {
     if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return false;
     if (Math.abs(p[0]) > limitX/10+eps || Math.abs(p[1]) > limitY/10+eps) return false;
@@ -49,6 +51,11 @@ function makeProfile(data) {
   const side = new T.Color(0x46525e), ridge = new T.Color(0x97a8b2);
   const trim = new T.Color(0xff7812), seam = new T.Color(0x354151);
   const face = new T.Color(0xa6b6bf);
+  if (data.tone && data.tone!=='factory') { // крашеный профиль: стены и крыши базы
+    const c = new T.Color(paints[data.tone][1]);
+    side.copy(c).lerp(new T.Color(0x1d2731),.28); face.copy(c).lerp(new T.Color(0xcfd9df),.12);
+    ridge.copy(c).lerp(new T.Color(0xffffff),.35); trim.set(data.tone==='night'?0xff7812:0xe7eeed);
+  }
 
   function triangle(v0,v1,v2,tint) {
     profile.push(...v0,...v1,...v2);
@@ -91,7 +98,7 @@ function makeProfile(data) {
 /** Multiple copies of the same accepted sketch reuse its GPU buffers. */
 export function customModel(data) {
   if (!validateSketch(data)) throw new RangeError('Требуется выпуклый контур на сетке.');
-  const key = JSON.stringify([data.points,data.depth]);
+  const key = JSON.stringify([data.points,data.depth,data.tone]);
   let template = templates.get(data);
   if (!template || template.key !== key) {
     template = {key, ...makeProfile(data)};

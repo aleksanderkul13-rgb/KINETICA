@@ -151,16 +151,40 @@ export default async function play(page){
    await page.waitForFunction(()=>window.lab.report().balance.phase==='Выпрямление',null,{timeout:8000});
    await page.click('[data-rate="1"]');
    await page.waitForFunction(()=>window.lab.report().state==='Равновесие',null,{timeout:7500});
-   // Start the sideways shove at a repeatable stance. A wall-clock wait
-   // varies with rendering and can put the robot onto its front instead.
-   await press('pause');await press('recall');
-   await page.selectOption('#shoveAim','right');
-   await page.locator('#advance').evaluate(button=>{for(let i=0;i<36;i++)button.click()});
-   await press('push');await press('pause');
-   await page.waitForFunction(()=>window.lab.report().balance.recovery==='side',null,{timeout:4500});
-   await shot('side-support');
-   await page.waitForFunction(()=>window.lab.report().state==='Равновесие',null,{timeout:8500});
-   assert.equal((await report()).balance.grips,0);
+   // A lateral shove can end on the side or belly. Check palm pressure
+   // in four stances, including at least one side rise. Keep the simulation
+   // paused so a short contact cannot be missed between rendered frames.
+   await press('pause');
+   const recoveries=[];
+   for(const [warm,aim] of [[36,'right'],[60,'left'],[105,'left'],[143,'right']]){
+     await press('recall');await page.selectOption('#shoveAim',aim);
+     await page.locator('#advance').evaluate((button,n)=>{for(let i=0;i<n;i++)button.click()},warm);
+     await press('push');
+     const support=await page.locator('#advance').evaluate(button=>{
+       let fell=false;
+       for(let i=0;i<270;i++){
+         button.click();
+         const {fallen,balance:b}=window.lab.report();
+         fell||=fallen;
+         if(fell&&b.recovery&&b.hands>0&&b.press>.1)return b.recovery;
+       }
+       return null;
+     });
+     assert(support,'No hand pressure while getting up after a shove '+aim+' at tick '+warm);
+     if(support==='side'&&!recoveries.includes('side'))await shot('side-support');
+     recoveries.push(support);
+     const upright=await page.locator('#advance').evaluate(button=>{
+       for(let i=0;i<420;i++){
+         button.click();
+         const {fallen,state,balance:b}=window.lab.report();
+         if(!fallen&&state==='Равновесие'&&b.contacts===2&&!b.grips)return true;
+       }
+       return false;
+     });
+     assert(upright,'Failed to recover on both feet after '+support);
+   }
+   console.log('Lateral shove recovery',recoveries);
+   assert(recoveries.includes('side'));
    await press('recall');
    assert.equal(await page.inputValue('#shoveAim'),'right');
    await restart();

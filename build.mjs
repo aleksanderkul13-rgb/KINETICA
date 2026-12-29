@@ -5,7 +5,7 @@ import {effects,lines} from './src/soundList.js';
 const names=[...Object.keys(effects),...Object.keys(lines).map(id=>'speech-'+id)];
 const clips={};
 for(const name of names)clips[name]=(await readFile('audio/'+name+'.mp3')).toString('base64');
-const pack=await build({entryPoints:['src/game.js'],target:'es2022',platform:'browser',format:'iife',bundle:true,
+const pack=await build({entryPoints:['src/main.js'],target:'es2022',platform:'browser',format:'iife',bundle:true,
   define:{__KINETICA_AUDIO__:JSON.stringify(clips)},write:false,minify:true,legalComments:'inline'});
 const fonts=[];
 for(const [family,alphabet,weight] of [['rajdhani','latin',700],['manrope','cyrillic',600],['manrope','latin',600],['manrope','cyrillic',800],['manrope','latin',800]]){

@@ -35,12 +35,14 @@ export function createRobot({world,scene,position}){
   const impact=new V(),lastVelocity=new V();
   const relativeV=new V(), center=new V(),estimate=new V(),footprint=new V();
   const supportPoints=[],up=new V(),scratch=new V();
-  const external=c=>!c.isSensor()&&!bodies.includes(c.parent());
+  const external=c=>!c.isSensor()&&c.collisionGroups()!==0&&!bodies.includes(c.parent());
   const groundRay=(origin,distance)=>world.castRayAndGetNormal(new R.Ray(origin,DOWN),distance,true,
     undefined,undefined,undefined,undefined,external);
   const guardReflex=createReflexes({world,sk,legs,chest,head,balance});
   const evade=createEvasion({world,main,legs,chest,head,groundRay,external,balance,surfaceV,relativeV});
-  const hands=createHands({world,legs,chest,head,external,groundRay,balance,canGrip:guardReflex.canGrip});
+  // За свой груз не хватается: магнит поднимет его вместе с роботом.
+  let own=null;
+  const hands=createHands({world,legs,chest,head,external,groundRay,balance,canGrip:c=>guardReflex.canGrip(c)&&!own?.(c.parent())});
   const plan=recoveryPlan({legs,main,chest,head});
   const fallDir=new V();
   let stagger=null,roll=null;
@@ -358,9 +360,11 @@ export function createRobot({world,scene,position}){
         }
       }
     }
-    if((walking||jumpTime>0||brace||dodge)&&balance.action)hands.clear();
+    // Стоя ровно на ногах, хвататься незачем: такой хват сам сбивает с ног.
+    const calm=balance.contacts>0&&up.y>.9&&balance.speed<2.2&&!balance.grips&&reflex<.4;
+    if((walking||jumpTime>0||brace||dodge||calm&&balance.contacts===2&&balance.speed<.4)&&balance.action)hands.clear();
     if(brace)guardReflex.apply(dt);
-    else if(!dodge&&!walking&&jumpTime<=0&&(reflex>.22||rescue||offBalance||balance.action)){
+    else if(!dodge&&!walking&&jumpTime<=0&&!calm&&(reflex>.22||rescue||offBalance||balance.action)){
       hands.update(dt,relativeV,{stage:'stumble',unload:reflex<.12&&balance.speed<.32?1:0});
       if(balance.grips&&(!balance.contacts||balance.speed>3.6||up.y<.85)){
         collapse(true);return protect(dt);
@@ -388,6 +392,13 @@ export function createRobot({world,scene,position}){
     state=airborne?'В воздухе':rescue||offBalance||reflex>.12||slope>.064||up.y<.94?'Балансировка':walking?'Ходьба':'Равновесие';
   }
 
+  function rollLane(dir,test=true){
+    const floor=groundRay(main.origin,1.45);
+    const ahead=main.origin.clone().addScaledVector(dir,clamp(balance.speed*.6,1,3.8));
+    const next=groundRay(ahead,2.1);
+    return {floor,next,clear:test&&dir.lengthSq()>.9&&!!floor&&!!next&&next.normal.y>.84&&Math.abs(next.timeOfImpact-floor.timeOfImpact)<.28&&
+      !world.castRay(new R.Ray(main.origin,dir),3.2,true,undefined,undefined,undefined,undefined,external)};
+  }
   function collapse(keepGrip=false){
     evade.clear();
     guardReflex.clear();
@@ -408,16 +419,15 @@ export function createRobot({world,scene,position}){
     fall.lower=0;
     // At a drop-off both hands may be needed on the same rim. Keep both
     // knees close until the hands either anchor or clear the lip.
-    const floor=groundRay(main.origin,1.45);
-    const ahead=main.origin.clone().addScaledVector(fallDir,clamp(balance.speed*.6,1,3.8));
-    const next=groundRay(ahead,2.1);
+    const {floor,next,clear}=rollLane(fallDir,powered&&advance>6.6&&local.z>.74);
     fall.ledge=!!floor&&(!next||next.timeOfImpact>floor.timeOfImpact+.38);
+    // At higher speed the rim will be behind the shoulders before a
+    // normal reach finishes. Shift progressively from catching to shielding.
+    fall.rush=smoothstep(advance,5.55,7.35);
     balance.recovery='';
     intercept=powered&&hands.nearby();
     roll=null;
-    if(powered&&!intercept&&!fall.ledge&&!balance.grips&&advance>6.6&&local.z>.74&&up.y>.52&&floor&&next&&next.normal.y>.84&&
-       Math.abs(next.timeOfImpact-floor.timeOfImpact)<.28&&
-       !world.castRay(new R.Ray(main.origin,fallDir),3.2,true,undefined,undefined,undefined,undefined,external)){
+    if(powered&&!intercept&&!fall.ledge&&!balance.grips&&advance>6.6&&local.z>.74&&up.y>.52&&clear){
       const shoulder=Math.abs(local.x)>.12?Math.sign(local.x):legs[0].foot.origin.y>legs[1].foot.origin.y?1:-1;
       roll={shoulder,heading:Math.atan2(fallDir.x,fallDir.z),angle:0};
     }
@@ -526,7 +536,8 @@ export function createRobot({world,scene,position}){
         }
       }
     }
-    hands.update(dt,fallDir,{powered,lateral,back,open:fall.vertical&&fall.opened>.44});
+    const drop=fall.ledge&&powered&&!fall.vertical&&timer<1.38;
+    hands.update(dt,fallDir,{powered,lateral,back,drop,rush:fall.rush,open:fall.vertical&&fall.opened>.44});
     if(!fall.lower&&balance.hands===1){
       const arm=hands.arms.find(a=>a.contact?.n.y>.48);
       if(arm&&arm.s*fall.side>.48)fall.lower=arm.s;
@@ -561,7 +572,7 @@ export function createRobot({world,scene,position}){
       if(posted){
         main.local.slerp(vertical(yaw),edge?.72:.34);
         turn(chest,.26);
-        turn(head,-.22+.79*back);
+        turn(head,drop?.53:-.22+.79*back);
       }
       sk.brace(chest,dt,390,32,175);
       sk.brace(head,dt,105,6,36);
@@ -575,6 +586,19 @@ export function createRobot({world,scene,position}){
       for(const l of legs){
         sk.brace(l.thigh,dt,330,21,155);
         sk.brace(l.shin,dt,245,14,114);
+      }
+    }
+    // Tuck against the measured torso tilt. A hand hanging from the rim
+    // must not pull the neck into extension. All torques act in joint pairs.
+    if(drop&&(held||fall.rush>0)&&!catching){
+      const risk=smoothstep(chest.velocity.length(),.55,3.8)*smoothstep(timer,.13,.34)*(held?1:fall.rush);
+      if(risk>.01){
+        turn(head,clamp(face.y*1.35+.3,-.36,.86),-side*.22,-right.y*.52);
+        sk.brace(head,dt,190*risk,9*risk,70*risk);
+        if(face.y>.12){
+          turn(chest,.78,-side*.28,-right.y*.34);
+          sk.brace(chest,dt,440*risk,25*risk,195*risk);
+        }
       }
     }
     const absorb=fall.vertical&&powered&&balance.contacts&&!held;
@@ -744,7 +768,18 @@ export function createRobot({world,scene,position}){
     if(floorRise&&stand>0&&!ankleReset)unload=-leading*.76*Math.sin(stand*PI);
     pose(ZERO,0,(.48-.12*transfer)*low*(1-.64*highCatch),.12*low,unload);
     const split=(1-transfer)*leading*(1-.78*highCatch);
-    if(floorRise)kneel(transfer,stand);
+    if(floorRise){
+      // A folded shin can rest on a crate while the other boot is close
+      // to the floor. Stretch the free leg instead of kneeling into the gap.
+      let reach=0;
+      if(shift&&timer>1&&grounded&&!footReady&&up.y>.89&&balance.recovery==='grip'){
+        const lower=legs[0].foot.origin.y<legs[1].foot.origin.y?legs[0]:legs[1];
+        const upper=legs[0]===lower?legs[1]:legs[0];
+        if(upper.foot.origin.y-lower.foot.origin.y>.4&&upper.grip<.2&&lower.grip>.75&&
+          groundRay(lower.foot.origin,.62)?.normal.y>.65)reach=smoothstep(timer,1,1.35);
+      }
+      kneel(transfer,Math.max(stand,reach));
+    }
     else if(transfer<1){
       const bank=fromSide*.36*(1-transfer);
       const pitch=(.29+.48*belly)*(1-transfer)*(1-.85*highCatch);
@@ -768,7 +803,20 @@ export function createRobot({world,scene,position}){
     // Unhook only after the floor is close enough for a new palm post.
     const seated=rest&&shift&&timer>.72&&up.y>.65&&!footReady&&balance.contacts&&
       groundRay(main.origin,.47)&&legs.every(l=>l.grip<.2&&groundRay(l.foot.origin,.17));
-    const release=seated?1:footReady&&up.y>.55?transfer:rest&&up.y>.25?transfer*(lowGrip?1:.6):0;
+    // Two distant edges may pin the shoulders apart. Free just one hand
+    // above a nearby landing. Release the other only when the lower body is
+    // supported and both boots are close to a floor, never over open air.
+    let release=seated?1:footReady&&up.y>.55?transfer:rest&&up.y>.25?transfer*(lowGrip?1:.6):0;
+    if(grip&&shift&&timer>.72&&velocity.lengthSq()<.32&&(!footReady||up.y<.55)){
+      const floor=groundRay(main.point,1.18);
+      if(floor?.normal.y>.65){
+        const feetNear=legs.filter(l=>groundRay(l.foot.origin,.52)?.normal.y>.65).length;
+        const planted=feetNear===2&&rest;
+        if(balance.grips===2&&feetNear&&(planted||hands.arms[0].palm.distanceTo(hands.arms[1].palm)>.94))
+          release=Math.max(release,.6);
+        else if(timer>1.04&&planted)release=1;
+      }
+    }
     const oneHand=balance.recovery==='back'||balance.recovery==='side';
     hands.update(dt,fallDir,{stage:'rise',effort,unload:release,leading:floorRise?leading:0,
       post:oneHand?plan.post:0,free:true});
@@ -805,7 +853,10 @@ export function createRobot({world,scene,position}){
       if(stuck){
         const free=legs.find(l=>l!==stuck);
         const away=free.foot.origin.clone().sub(stuck.foot.origin);
-        if(away.y<-.3){
+        // When the boot rolls under a low hip, repeating the ankle lift
+        // alone cannot unload it. Shift weight towards the planted sole.
+        const pinned=stand===1&&timer>1.3&&main.origin.y-center.y<.68;
+        if(away.y<-.3||pinned){
           const axis=flat(away).normalize();
           const accel=clamp((.88-relativeV.dot(axis))*7,0,Math.max(0,-world.gravity.y)*.55);
           const j=axis.multiplyScalar(accel*dt);
@@ -833,9 +884,16 @@ export function createRobot({world,scene,position}){
     // A slow foot placement is not a new fall. Keep the brace until there
     // is a support transfer. If no progress is possible, change the leading
     // leg and try a fresh push from the measured posture without going limp.
-    if(timer>(stage==='stand'?1.6:2.25)&&(!footReady||up.y<.55)&&grounded){
+    // Perched on an edge after releasing a rail. Both soles are still
+    // above the landing, so start a fresh palm push instead of kneeling
+    // into the air until the ordinary slow-placement timeout.
+    const perched=shift&&balance.recovery==='grip'&&!grip&&!balance.contacts&&
+      up.y>.65&&timer>1&&velocity.lengthSq()<.04&&grounded&&legs.every(l=>!groundRay(l.foot.origin,.32));
+    if((perched||timer>(stage==='stand'?1.6:2.25))&&(!footReady||up.y<.55)&&grounded){
       const previous=leading;
-      const floor=groundRay(main.point,1.42);
+      // A seated pelvis on the rim can sit above the usual reach of the
+      // probe. Scan farther only with an existing contact and no free fall.
+      const floor=groundRay(main.point,perched?1.62:1.42);
       if(floor){
         beginRise(main.point.clone().addScaledVector(DOWN,floor.timeOfImpact),true);
         leading=-previous;
@@ -882,7 +940,7 @@ export function createRobot({world,scene,position}){
     cooldown=Math.max(0,cooldown-dt);jumpTime=Math.max(0,jumpTime-dt);
     pushLean*=Math.exp(-dt*4.6);reflex*=Math.exp(-dt*2.8);landing*=Math.exp(-dt*8);
     if(mode==='active'&&cooldown===0){
-      let fast=balance.speed>4.5&&balance.margin<-.81;
+      let fast=jumpTime<=0&&balance.speed>4.5&&balance.margin<-.81;
       if(!stagger&&balance.speed>3.25&&balance.margin<-.58&&jumpTime<=0&&up.y>.84&&
         balance.contacts&&impact.length()>1&&!hands.nearby()){
         const dir=flat(relativeV.clone()).normalize();
@@ -898,7 +956,14 @@ export function createRobot({world,scene,position}){
         stagger.time+=dt;
         balance.phase=stagger.prior?'Меняет опору':'Ловит баланс';
         const placing=stagger.prior&&up.y>.84&&air<.12&&balance.speed<stagger.initial&&balance.speed<4;
-        fast=stagger.time>=(placing?.34:.24)&&balance.margin<-.35&&balance.speed+.5*stagger.initial>5;
+        // In a fast oblique fall the trailing forearm and opposite shin
+        // cross if the outside foot is still reaching when the roll starts.
+        // Tuck earlier only over clear, level ground, after the catch step.
+        const lateral=Math.abs(stagger.dir.x*Math.cos(yaw)-stagger.dir.z*Math.sin(yaw));
+        const forward=stagger.dir.z*Math.cos(yaw)+stagger.dir.x*Math.sin(yaw);
+        const early=!placing&&stagger.time>=.18&&stagger.time<.24&&stagger.initial>6.6&&
+          forward>.74&&lateral>.16&&up.y>.52&&!balance.grips&&!hands.nearby()&&rollLane(stagger.dir).clear;
+        fast=(early||stagger.time>=(placing?.34:.24))&&balance.margin<-.35&&balance.speed+.5*stagger.initial>5;
         if(stagger.time>=.73){
           stagger=rescue=null;balance.phase='';
         }
@@ -907,13 +972,23 @@ export function createRobot({world,scene,position}){
       // A regular jump has less energy at landing and keeps its normal gait.
       let hardLanding=relativeV.y< -6.35;
       if(air>.2&&relativeV.y< -1.6&&!hardLanding&&world.gravity.y<-.1){
-        const height=(groundRay(main.origin,12)?.timeOfImpact??12)-HIP;
+        // Высоту смотрит там, куда летит: под ним пол, а впереди может быть платформа.
+        const ahead=main.origin.clone().add(flat(velocity.clone()).multiplyScalar(.28));
+        const height=Math.min(groundRay(main.origin,12)?.timeOfImpact??12,groundRay(ahead,12)?.timeOfImpact??12)-HIP;
         hardLanding=relativeV.y**2-2*world.gravity.y*Math.max(0,height)>6.35**2;
       }
       if(up.y<.62||fast||hardLanding||main.origin.y-center.y<.37)collapse();
     }
     if(mode==='active')active(dt,move,viewYaw,attention);
     else recover(dt);
+  }
+  // Касается ли деталь корпуса прямо сейчас.
+  function touches(item){
+    for(const p of parts){
+      let hit=false;world.contactPair(p.collider,item.collider,m=>{if(m.numContacts()>0)hit=true});
+      if(hit)return true;
+    }
+    return false;
   }
   function push(direction,strength){
     const delta=direction.clone().normalize().multiplyScalar(strength);
@@ -927,16 +1002,20 @@ export function createRobot({world,scene,position}){
     pushLean=clamp(strength*.113,0,.39);
     if(powered&&mode==='active'&&!fault())state='Балансировка';
   }
-  function jump(move=ZERO){
+  // power меньше 1 - лёгкий подскок на месте.
+  function jump(move=ZERO,power=1){
     if(fault()||mode!=='active'||!powered||air>.04||!balance.contacts||jumpTime>0||world.gravity.y>-.2||legPower()<.45)return false;
-    const dv=new V(0,5.13*legPower()-relativeV.y,0);
+    const dv=new V(0,5.13*power*legPower()-relativeV.y,0);
     if(move.lengthSq()){dv.x=move.x*SPEED-relativeV.x;dv.z=move.z*SPEED-relativeV.z}
     for(const p of parts)if(!p.loose)p.body.applyImpulse(scratch.copy(dv).multiplyScalar(p.mass),true);
     for(const s of supportPoints)if(s.body?.isDynamic())s.body.applyImpulseAtPoint(scratch.copy(dv).multiplyScalar(-sk.liveMass/balance.contacts),s.point,true);
     jumpTime=.19;return true;
   }
+  // Цвет глаз и огней. Им робот показывает настроение.
+  let glowing=0x5dfff8;
+  function glow(hex){if(hex!==glowing){glowing=hex;if(powered)model.light.color.setHex(hex)}}
   function setPower(on){
-    powered=!!on;model.light.color.setHex(powered?0x5dfff8:0x1b2b30);
+    powered=!!on;model.light.color.setHex(powered?glowing:0x1b2b30);
     if(!powered)collapse();
     else if(mode==='down'){timer=1;state='Перезапуск'}
   }
@@ -954,6 +1033,13 @@ export function createRobot({world,scene,position}){
     pose(ZERO,0,0,0);
     sk.reset(pos.clone().addScaledVector(UP,HIP));
   }
+  // Перенос целиком, поза и скорость сохраняются: телепорт.
+  function warp(shift){
+    const pose=sk.poseSnapshot(),speed=parts.map(p=>[p.body.linvel(),p.body.angvel()]);
+    for(const p of pose){p[0]+=shift.x;p[1]+=shift.y;p[2]+=shift.z}
+    hands.clear();evade.clear(true);sk.restorePose(pose);
+    parts.forEach((p,i)=>{p.body.setLinvel(speed[i][0],true);p.body.setAngvel(speed[i][1],true)});
+  }
   function feet(){
     const left=legs[0].foot.body.translation(),right=legs[1].foot.body.translation();
     return new V().copy(left).lerp(right,.5).addScaledVector(DOWN,SOLE);
@@ -969,7 +1055,7 @@ export function createRobot({world,scene,position}){
   }
   function sync(alpha){sk.sync(alpha);mechanics.plates.sync(alpha)}
   function dispose(){mechanics.plates.clear();sk.dispose()}
-  return {root,body,bodies,mass,eye,feet,step,sync,push,jump,setPower,reset,balance,mechanics,strike,
+  return {root,body,bodies,mass,eye,feet,step,sync,push,jump,warp,glow,touches,releaseGrip:()=>hands.clear(),ownLoad:f=>{own=f},setPower,reset,balance,mechanics,strike,
     bodyFor:sk.bodyFor,poseSnapshot:sk.poseSnapshot,restorePose,dispose,
     get fault(){return fault()},get fallen(){return !!fault()||mode!=='active'},get powered(){return powered},get state(){return fault()||state},get yaw(){return yaw}};
 }

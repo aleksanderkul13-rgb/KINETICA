@@ -6,10 +6,12 @@ import {createHangar} from './hangar.js';
 import {makeModel} from './models.js';
 import {createRobot} from './robot.js';
 import {createMind,validMind} from './intellect.js';
+import {validTown} from './dream.js';
 import {equipment,paint,clearPaint,paints} from './equipment.js';
 import {mindPanel} from './mindPanel.js';
 import {createLab} from './invention.js';
 import {createAudio} from './voice.js';
+import {fitInspectors,thoughtsOverlay} from './annotation.js';
 import {diagnostics} from './diagnostics.js';
 import {validDamage} from './mechanics.js';
 import {icon} from './icons.js';
@@ -18,7 +20,12 @@ import {buildRover} from './rover.js';
 import {missions,tracker} from './missions.js';
 import {createMemory} from './memory.js';
 import {throws,aimed,trajectory,trialView,observeThrow} from './guardTrial.js';
-import {configureWorld,driveBearing,shaftSpeed,rebuildSuspension} from './physics.js';
+import {cap,availableParts,techs,holdDeck,safeguard,configureWorld,driveBearing,shaftSpeed,rebuildSuspension,basics,gadgets,strokeOf} from './physics.js';
+import {fitting,settle,untangle,overlap,pose} from './placement.js';
+import {createWelder,shift,real} from './rigid.js';
+import {stepDevices,devices,channels,channelOf,startsOn,verbs} from './devices.js';
+import {createHologram} from './hologram.js';
+import {createTech,printable} from './tech.js';
 import {pullAtPoint,sampleMotion,renderPose,windLoad,kineticEnergy,surfaces,setSurface} from './dynamics.js';
 import {flexible,makeSuspension,linkControls,bindLinks,localPoint,mountedPoint,suspensionTrial} from './suspension.js';
 
@@ -52,7 +59,7 @@ async function start(){
  const pmrem=new T.PMREMGenerator(renderer),room=new RoomEnvironment();
  scene.environment=pmrem.fromScene(room,.035).texture;scene.environmentIntensity=.48;
  pmrem.dispose();room.dispose();
- const {floor}=createHangar(scene);
+ const {floor,dusk}=createHangar(scene);
  const world=createWorld();
  const robot=createRobot({scene,world,position:V3(0,.925,0)});
  robot.type='robot';
@@ -83,23 +90,25 @@ async function start(){
    }
  }
  const objects=[],links=[],history=[];
+ const welder=createWelder({world,objects,links});
  let deck,base,selected=robot,settings=defaultSettings(),warm=false;
  let paused=false,rate=1,driver=false,first=false,car=null,grid=false,tool='cursor',placing=null,ghost=null,firstLink=null,axis='x',turnAxis='y',rot=new Q();
+ let manualSite=null;
  let drag=null,zoom=8.95,az=.53,elev=.305,focus=V3(.41,1.22,-.23),offsetY=0;
  const ray=new T.Raycaster(),ndc=new T.Vector2(),cursor={x:innerWidth/2,y:innerHeight/2};
  const candidates=[floor,robot.root],owners=new Map([[robot.root,robot]]);
- const highlight=new T.Box3Helper(new T.Box3(),0xffab5b);highlight.visible=false;scene.add(highlight);
+ const highlight=new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(1,1,1)),new T.LineBasicMaterial({color:0xffab5b,toneMapped:false}));highlight.visible=false;scene.add(highlight);
  const gridLines=new T.GridHelper(27,108,0x68efd7,0x93d9ed);
  gridLines.position.y=.008;gridLines.material.transparent=true;gridLines.material.opacity=.27;gridLines.visible=false;scene.add(gridLines);
  const pivots=new T.Group();scene.add(pivots);
- const pinGeo=new T.SphereGeometry(.055,12,8),pinMaterials={hinge:new T.MeshBasicMaterial({color:0x5ffadb}),weld:new T.MeshBasicMaterial({color:0xff9a53})};
+ const pinGeo=new T.SphereGeometry(.055,12,8),pinMaterials={hinge:new T.MeshBasicMaterial({color:0x5ffadb}),slide:new T.MeshBasicMaterial({color:0x8fb8ff}),weld:new T.MeshBasicMaterial({color:0xff9a53})};
  const tether=new T.Line(new T.BufferGeometry().setFromPoints([V3(),V3()]),
    new T.LineBasicMaterial({color:0x5ffadb,transparent:true,opacity:.88,depthTest:false}));
  tether.visible=false;tether.frustumCulled=false;scene.add(tether);
  const grip=new T.Mesh(pinGeo,pinMaterials.hinge);
  grip.scale.setScalar(.68);tether.add(grip);
  let atBeam=false,atFloor=false,atSprings=false,followFall=false,followMind=false,mindWasOn=false,firstAnchor=null;
- let guardTrial=null,reading=null,nextShove=null;
+ let guardTrial=null,reading=null,nextShove=null,returnScene=null;
  const floorStart=V3(-6,.025,5.6);
  const shoveAngles={forward:0,back:PI,left:PI/2,right:-PI/2};
  function shoveDirection(){
@@ -126,6 +135,7 @@ async function start(){
  const voice=createAudio(camera),sound=voice.play;
  let storage;
  try{storage=localStorage}catch{}
+ const hologram=createHologram(scene);
  const lab=createLab({robot,objects,links,remember,spawn,connect,drop,kit,storage,sound,
    attached:o=>attached(o),conditions:()=>settings,
    view:(center,delivery)=>{
@@ -133,10 +143,13 @@ async function start(){
      if(delivery){focus.copy(center).add(V3(0,1.1,0));az=.54;elev=.34;zoom=10;return}
      focus.copy(center).add(V3(0,1.8,-1.05));az=.83;elev=.24;zoom=8.9;
    }});
- const mind=createMind({spawn,drop,detach,robot,objects,links,remember,split,paint,kit,lab,voice,
-   memory:createMemory(storage),
+ // Сеть, свет, принтер, телепорты и дрон. Огни фонарей берутся из запаса: число ламп в сцене не меняется.
+ const tech=createTech({world,objects,robot,spawn,attached:o=>attached(o),flash:(p,c,t)=>kit.flash(p,c,t),sound:(id,p)=>sound(id,.8,1,p)});
+ const glow=Array.from({length:5},()=>{const l=new T.PointLight(0xffd9a0,0,9,1.6);l.position.set(0,-9,0);scene.add(l);return l});
+ const mind=createMind({world,tech,spawn,drop,detach,robot,objects,links,remember,split,paint,kit,lab,voice,
+   released:o=>mission?.released(o),memory:createMemory(storage),viewer:()=>camera.position,wind:()=>settings.wind,storage,think:()=>performance.now(),source:[...document.scripts].map(s=>s.textContent).sort((a,b)=>b.length-a.length)[0],
    connect:(a,b,...args)=>{
-     connect(a,b,...args);sound(args[0]==='weld'?'weld':'latch',1,1,a.body.translation());
+     const link=connect(a,b,...args);mission?.assembled(link);sound(args[0]==='weld'?'weld':'latch',1,1,a.body.translation());
      if(selected===a||selected===b)select(selected);
    },
    attached:o=>attached(o),gravity:()=>settings.gravity,
@@ -156,7 +169,7 @@ async function start(){
      select(selected);
      return 'Снял крепления · '+edges.length+'.';
    }
-   if(objects.length>=152||o.mass<2||o.fragment)return 'Дальше резать нельзя.';
+   if(!availableParts(objects)||o.mass<2||o.fragment)return 'Дальше резать нельзя.';
    const [w,h,d]=sizeOf(o);
    const x=clamp(Math.floor(w*5),1,16)/20,y=clamp(Math.floor(h*10),1,22)/20;
    const data={points:[[-x,-y],[x,-y],[x,y],[-x,y]],depth:Math.min(1,d)};
@@ -174,22 +187,28 @@ async function start(){
    return 'Разрезал деталь. Обе половины можно использовать.';
  }
  function spawn(type,pos,rot=new Q(),options={}){
+   if(objects.length>=cap.parts)return null;
    const data=options.data, model=data?customModel(data):null;
    const obj=addBody(world,type,pos,rot,options.mass,options.fixed,model);
    if(options.surface)setSurface(obj,options.surface);
    obj.data=data;obj.size=model?.size;obj.root=model?.root||makeModel(type);
-   obj.gain=options.gain??100;
+   obj.gain=options.gain??100;if(options.charge!==undefined)obj.charge=options.charge;if(options.channel!==undefined)obj.channel=options.channel;
+   if(type==='gate'&&options.open){obj.open=options.open;obj.collider.setTranslationWrtParent({x:0,y:options.open*2.36,z:0})}
    obj.rotor=obj.root.getObjectByName('rotor');
+   for(const part of ['rod','cap','door','level','bulb','head','field','blades'])obj[part]=obj.root.getObjectByName(part);obj.belt3=obj.root.getObjectByName('belt');
    obj.root.position.copy(pos);obj.root.quaternion.copy(rot);
-   obj.active=options.active??true;obj.rpm=options.rpm??45;
+   if(type==='printer'&&options.job)obj.job={...options.job};
+    if(type==='fan'&&options.cutout)obj.cutout=true;
+   obj.active=options.active??startsOn[type]??true;obj.rpm=options.rpm??(type==='conveyor'?60:45);
    if(options.paint)paint(obj,options.paint);
    if(options.fragment)obj.fragment=true;
-   scene.add(obj.root);candidates.push(obj.root);objects.push(obj);owners.set(obj.root,obj);
+   scene.add(obj.root);candidates.push(obj.root);objects.push(obj);owners.set(obj.root,obj);mission?.created();
    return obj;
  }
  function connect(a,b,kind,point,axis,options){
+   if(links.length>=cap.links)return null;
    const link=makeLink(world,a,b,kind,point,axis,options);
-   links.push(link);
+   links.push(link);welder.touch();welder.refresh();
    if(flexible(kind))link.visual=makeSuspension(scene,link);
    else{
      link.pin=new T.Mesh(pinGeo,pinMaterials[kind]);pivots.add(link.pin);
@@ -198,11 +217,11 @@ async function start(){
  }
  function detach(link){
    if(link.pin)pivots.remove(link.pin);
-   link.visual?.dispose();removeLink(world,link);links.splice(links.indexOf(link),1);
+   link.visual?.dispose();removeLink(world,link);links.splice(links.indexOf(link),1);welder.touch();welder.refresh();
  }
  const attached=o=>links.filter(l=>l.a===o||l.b===o);
  function drop(o){
-   mind.forget(o);clearPaint(o);
+   mind.forget(o);tech.forget(o);clearPaint(o);
    if(firstLink===o||drag?.obj===o)switchTool('cursor');
    attached(o).forEach(detach);objects.splice(objects.indexOf(o),1);
    owners.delete(o.root);candidates.splice(candidates.indexOf(o.root),1);
@@ -244,10 +263,10 @@ async function start(){
  function clear(){
    mind.cancelCart();
    routeTrial=hearingTrial=false;
-   mission=null;ring.visible=false;
+   mission=null;ring.visible=false;$('missionStatus').hidden=true;
    voice.reset();
    lab.reset();
-   drag=null;followFall=false;reading=nextShove=null;switchTool('cursor');drive(false);
+   drag=null;followFall=false;manualSite=null;reading=nextShove=null;switchTool('cursor');drive(false);
    for(const o of objects.slice())drop(o);
    selected=robot;
  }
@@ -257,7 +276,7 @@ async function start(){
    try{const saved=storage?.getItem('kinetica_fabrication');if(saved!=null)create=saved==='1'}catch{}
    mind.reset({create});
    roller.force=2.6;roller.aim='camera';turnAxis='y';axis='x';
-   settings=defaultSettings();configureWorld(world,settings);
+   settings=defaultSettings();configureWorld(world,settings);tech.reset();
    base=spawn('base',V3(0,.36,0),new Q(),{fixed:true});
    deck=spawn('deck',V3(0,.72,0));bearing(world,base,deck);
    routeTrial=trial==='routeTrial';
@@ -324,27 +343,16 @@ async function start(){
  function aim(o=selected){
    if(driver)return;
    followMind=o===robot&&mind.settings.on;
-   if(followMind)toast('Камера следует за К-01 · WASD для свободного обзора');
+   if(followMind){manualSite=null;toast('Камера следует за К-01 · WASD для свободного обзора')}
    focus.copy(o.body.translation());zoom=clamp(zoom,4.8,9.5);
  }
- // Табличка над головой: три лучших дела и их очки.
- const tag=document.createElement('div');
- tag.id='thoughts';tag.className='glass';$('hud').append(tag);
- function showThoughts(){
-   const list=mind.report().thoughts,p=robot.root.position.clone();
-   p.y+=1.45;p.project(camera);
-   tag.hidden=!mind.settings.on||driver||!list.length||p.z>1;
-   if(tag.hidden)return;
-   tag.style.left=(p.x+1)*innerWidth/2+'px';
-   tag.style.top=(1-p.y)*innerHeight/2+'px';
-   const html=list.map((t,i)=>i?'<span>'+t.title+' · '+t.score+'</span>':
-     '<b>'+t.title+(t.score===undefined?'':' · '+t.score)+'</b>').join('');
-   if(tag.innerHTML!==html)tag.innerHTML=html;
- }
+ const showThoughts=thoughtsOverlay(()=>{select(robot);aim(robot)});
+ const headLabel=new V();
  function cameraStep(elapsed){
    const mindOn=mind.settings.on;
    if(mindOn&&!mindWasOn&&!routeTrial&&!hearingTrial)followMind=true;
    mindWasOn=mindOn;
+   const building=mind.dream.active&&!mind.dream.ready?mind.dream.goal.at:null;
    if(driver){
      focus.copy((car?.frame||robot).root.position);focus.y+=.34;
    }else if(!modal.open){
@@ -354,9 +362,18 @@ async function start(){
      if(drag?.kind==='pan'||n.lengthSq())followFall=followMind=false;
      if(!mind.settings.on||placing)followMind=false;
      if(followMind){
-       const site=mind.worksite;
-       const target=site?robot.root.position.clone().lerp(site,.46):robot.root.position;
+       const site=mind.worksite,show=mind.show;
+       // Пока К-01 идёт издалека, оставляем его ближе к центру, за пределами правой панели.
+       const weight=show?.62:building&&site?clamp(.48-site.distanceTo(robot.root.position)*.016,.29,.45):.46;
+       const target=site?robot.root.position.clone().lerp(site,weight):robot.root.position;
        focus.lerp(target,1-Math.exp(-elapsed*5)).clamp(worldMin,worldLimit);
+       // Смотрим на постройку изнутри ангара. Поворот игрока сохраняется на этой площадке.
+       const center=show||building;
+       if(center&&(drag?.kind==='orbit'||multi))manualSite=center;
+       if(center&&!drag&&manualSite!==center){
+         const want=Math.atan2(-center.x,-center.z)+.45,turn=Math.atan2(Math.sin(want-az),Math.cos(want-az));
+         az+=turn*(1-Math.exp(-elapsed*2.2));elev+=((show?.2:.32)-elev)*(1-Math.exp(-elapsed*1.6));
+       }
      }else if(followFall&&(robot.fallen||robot.balance.phase==='Ловит баланс'||robot.balance.phase==='Меняет опору')){
        const p=robot.root.position;
        const target=V3(p.x,clamp(.57+.43*p.y,.72,1.08),p.z);
@@ -378,10 +395,10 @@ async function start(){
      camera.rotation.order='YXZ';camera.rotation.set(-elev,az,0);
    }else{
      const site=followMind&&!driver&&mind.worksite;
-     let distance=driver?4.7:site?Math.max(zoom,site.distanceTo(robot.root.position)*1.25+3):zoom;
+     let distance=driver?4.7:site?Math.max(zoom,site.distanceTo(robot.root.position)*1.25+(mind.show?5:3)):zoom;
      const delta=new V(Math.sin(az)*Math.cos(elev),Math.sin(elev),Math.cos(az)*Math.cos(elev));
      for(const k of ['x','y','z']){
-       const bound=k==='y'?(delta.y>0?10.3:.16):Math.sign(delta[k])*13.23;
+       const bound=k==='y'?(delta.y>0?10.3:.16):Math.sign(delta[k])*(site?12.55:13.23);
        if(Math.abs(delta[k])>.0001)distance=Math.min(distance,Math.max(.22,(bound-focus[k])/delta[k]));
      }
      camera.position.copy(focus).addScaledVector(delta,distance);
@@ -390,7 +407,7 @@ async function start(){
    followingHead=eye&&!car;
    robot.eye.parent.visible=!followingHead;
    camera.updateMatrixWorld();
-   showThoughts();
+
  }
  function direction(){
    const key=key=>Number(keyset.has('Key'+key));
@@ -411,7 +428,7 @@ async function start(){
    }
    driver=on;first=eyes&&on;if(on)elev=first?.08:.28;
    document.body.classList.toggle('walk',on);
-   $('quick').innerHTML=on?'<span><kbd>WASD</kbd> Движение</span><span><kbd>Shift</kbd> Прыжок</span><span><kbd>ПКМ</kbd> Обзор</span><span><kbd>C</kbd> Вид</span><span><kbd>V</kbd> Выйти</span>':quick;
+   $('quick').innerHTML=on?'<span><kbd>WASD</kbd> Движение</span><span><kbd>Shift</kbd> Прыжок</span><span><kbd>ПКМ</kbd> Обзор</span><span><kbd>C</kbd> Вид</span><span><kbd>V</kbd> Вернуть управление К-01</span>':quick;
    if(car)$('quick').innerHTML='<span><kbd>W S</kbd> Газ и реверс</span><span><kbd>A D</kbd> Поворот</span><span><kbd>C</kbd> Вид</span><span><kbd>V</kbd> Выйти</span>';
    else if(driver)$('quick').innerHTML+='<span><kbd>I</kbd> Модуль</span><span><kbd>ЛКМ</kbd> Применить</span>';
    keyset.clear();guidance();
@@ -440,12 +457,13 @@ async function start(){
    if(left.length&&right.length)return {frame,left,right};
  }
  function addRover(){
-   if(objects.length>143||links.length>292)return toast('Не хватает места для 9 деталей');
+   if(availableParts(objects)<9||links.length>cap.links-8)return toast('Не хватает места для 9 деталей');
    const pos=[[-6,0,-6],[6,0,-6],[6,0,4],[-6,0,4],[9,0,-6],[-9,0,-6],[0,0,-8]].map(p=>V3(...p))
-     .find(p=>[...objects,robot].every(o=>v(o.body.translation()).distanceTo(p)>2.35));
+     .find(p=>[...objects,robot].every(o=>v(o.body.translation()).distanceTo(p)>2.35)&&vacant(new R.Cuboid(1.5,.72,1.2),p.clone().setY(.76)));
    if(!pos)return toast('Освободи площадку у стен ангара');
    switchTool('cursor');remember();
-   const rover=buildRover(spawn,connect,pos);
+   const before=objects.length,rover=buildRover(spawn,connect,pos);
+   mission?.prebuilt(objects.slice(before));
    mind.notice(rover.frame);
    select(rover.frame);sync();aim(rover.frame);zoom=5.8;az=2.5;elev=.44;
    toast('Тележка собрана · V для управления');
@@ -453,9 +471,11 @@ async function start(){
  function gripPoint(){
    return v(drag.anchor).applyQuaternion(drag.link.rotation()).add(drag.link.translation());
  }
+ // Свободно ли место для детали, которую ставит кнопка, а не курсор.
+ const vacant=(shape,p,rot=new Q(),mates=[])=>overlap(world,[{f:shape.shape?shape:{shape,off:V3(),rot:new Q()},p:v(p),q:q(rot)}],b=>mates.some(o=>real(o.body)===b))<.02;
  let machineRPM=0;
  function step(){
-   machineRPM=0;
+   machineRPM=0;welder.step();
    if(nextShove&&nextShove.ticks--===0){
      robot.push(nextShove.direction,3);nextShove=null;
    }
@@ -473,6 +493,7 @@ async function start(){
      else if(link.end)rebuildSuspension(world,link,true);
    }
    applyGyro(deck.body,settings);
+   mind.dream.flightSafety();stepDevices({world,objects,links,robot});tech.step();
    for(const item of objects){
      if(settings.wind)windLoad(item.body,sizeOf(item),settings.wind,dt);
      if(!item.rotor)continue;
@@ -483,6 +504,10 @@ async function start(){
        const target=link?(link.a===item?link.b:link.a):item;
        applyGyro(target.body,{stabilizer:true,x:true,z:true,gain:item.gain},clamp(target.mass/180,.002,1));
        item.rotor.rotation.y+=dt*6;
+     }else if(item.type==='fan'){
+       item.spin=(item.spin||0)+((item.active?item.rpm*PI/12:0)-(item.spin||0))*dt*3;
+       item.rotor.rotation.z+=dt*item.spin;
+       if(item.active)machineRPM=Math.max(machineRPM,Math.abs(item.rpm)*.7);
      }else{
        const shaft=links.find(l=>l.drive===item);
        const omega=shaft?shaftSpeed(shaft):item.active?item.rpm*PI/30:0;
@@ -495,19 +520,46 @@ async function start(){
    const intent=mind.step(dt,self,drag?.obj||firstLink||car?.frame||null,!!car);
    robot.step(dt,self?direction():intent,self?(first?az+PI:undefined):mind.yaw,mind.attention);
    if(driver&&!car&&robot.fault){drive(false);toast(robot.fault+' · требуется ремонт')}
-   for(const item of objects)if(item.body.isDynamic())sampleMotion(item.body);
+   // Отсчёт нужен и тем деталям, что держит магнит: без него картинка дрожит между старым и новым местом.
+   for(const item of objects)if(!item.fixed)sampleMotion(item.body);
    for(const p of robot.mechanics.parts)if(p.debris)sampleMotion(p.debris.body);
-   world.step();
+   world.step();holdDeck(base,deck);safeguard(objects);
    voice.physics(world,robot,objects);
    missionStep();
    reading?.sample(dt);
  }
+ // Подвижные части устройств: шток, крышка кнопки и трамплина, створка ворот.
+ function moveParts(o){
+   if(o.rod){
+     const l=links.find(l=>l.slider===o),goal=l?l.reach:o.active?strokeOf(o):0;
+     o.shown=l?goal:(o.shown||0)+(goal-(o.shown||0))*.12;
+     o.rod.scale.y=o.shown+.07;
+   }else if(o.level)o.level.scale.y=.02+.42*(o.charge??.5);
+   else if(o.bulb){const k=o.bright||0;o.bulb.scale.set(.75+.25*k,1,.75+.25*k);o.bulb.visible=k>.04}
+   else if(o.head){const j=o.job;o.head.position.x=j?.42*Math.sin(j.t*34)*.6:(o.head.position.x||0)*.92;o.head.position.z=j?.24*Math.sin(j.t*9):0}
+   else if(o.belt3){o.belt3.position.x=o.belt||0}
+   else if(o.field){o.field.rotation.y+=.02+(o.warm||0)*.22;o.field.position.y=(o.warm||0)*.16;o.field.visible=!!o.linked||(performance.now()%1400<700)}
+   else if(o.blades)for(const b of o.blades.children)b.rotation.y+=(o.spin||0)*.045;
+   else if(o.door)o.door.scale.y=1-.95*(o.open||0);
+   else if(o.type==='button')o.cap.position.y=o.pressed?.022:.05;
+   else if(o.type==='jumper')o.cap.position.y=.108+(o.kick?.05*Math.sin(Math.min(1,o.kick/.35)*PI):0);
+ }
+ function lamps(){
+   dusk(tech.light);
+   const lit=objects.filter(o=>o.type==='lamp'&&o.bright>.05),eye=focus;
+   if(lit.length>glow.length)lit.sort((a,b)=>a.root.position.distanceToSquared(eye)-b.root.position.distanceToSquared(eye));
+   glow.forEach((l,i)=>{
+     const o=lit[i];l.intensity=o?o.bright*(5+34*(1-tech.light)):0;
+     if(o)l.position.set(0,1.05,0).applyQuaternion(o.root.quaternion).add(o.root.position);
+   });
+ }
  function sync(alpha=1){
-   robot.sync(alpha);
-   routeGuide();
+   robot.sync(alpha);lamps();
+   routeGuide();hologram.draw(mind.inventor.hologram());hologram.frame(mind.dream.ghost());
    groundContacts();
    for(const o of objects){
      renderPose(o.root,o.body,o.fixed?1:alpha);
+     moveParts(o);
      o.root.updateMatrixWorld();
    }
    const drawing=flexible(tool)&&firstLink;
@@ -530,16 +582,20 @@ async function start(){
    }
    const target=firstLink||(!driver&&selected!==robot&&selected!==deck&&selected!==base?selected:null);
    highlight.visible=!!target;
-   if(target)highlight.box.setFromObject(target.root).expandByScalar(.012);
+   if(target){ // рамка повёрнута вместе с деталью
+     const s=sizeOf(target);highlight.quaternion.copy(target.root.quaternion);highlight.scale.set(s[0]+.03,s[1]+.03,s[2]+.03);
+     highlight.position.copy(target.root.position);if(target.type==='motor')highlight.position.add(V3(0,-.14,0).applyQuaternion(target.root.quaternion));
+   }
  }
 
  // Local scene files contain construction plans, not executable scripts or renderer state.
  function snapshot(){
-   return {version:1,settings:{...settings},atSprings,robot:{feet:robot.feet().toArray(),yaw:robot.yaw,power:robot.powered,pose:robot.poseSnapshot(),atBeam,atFloor,
-     guardTrial:guardTrial?{...guardTrial}:undefined,damage:robot.mechanics.save(),mind:{...mind.settings}},
+   return {version:1,settings:{...settings},atSprings,town:mind.dream.save(objects),clock:tech.save(),cell:Math.round(mind.daily.cell*100)/100,robot:{feet:robot.feet().toArray(),yaw:robot.yaw,power:robot.powered,pose:robot.poseSnapshot(),atBeam,atFloor,
+     guardTrial:guardTrial?{...guardTrial}:undefined,damage:robot.mechanics.save(),mind:mind.sceneSettings},
     parts:objects.map(o=>({type:o.type,pos:v(o.body.translation()).toArray(),rot:q(o.body.rotation()).toArray(),mass:o.mass,
-     fixed:o.fixed,rpm:o.rpm,active:o.active,gain:o.gain,data:o.data,surface:o.surface,paint:o.paint,fragment:o.fragment})),
+     fixed:o.fixed,rpm:o.rpm,active:o.active,gain:o.gain,cutout:o.cutout||undefined,job:o.type==='printer'&&o.job?{...o.job}:undefined,charge:o.charge===undefined?undefined:Math.round(o.charge*1000)/1000,open:o.type==='gate'&&o.open?Math.round(o.open*100)/100:undefined,channel:o.channel,data:o.data,surface:o.surface,paint:o.paint,fragment:o.fragment})),
     links:links.map(l=>({a:objects.indexOf(l.a),b:objects.indexOf(l.b),kind:l.kind,axis:l.axis,
+     ...(l.slider?{slideA:l.anchor.toArray(),slideB:l.far.toArray(),reach:l.reach}:{}),
      pos:mountedPoint(l.a,l.anchor).toArray(),...(l.end?{end:mountedPoint(l.b,l.end).toArray(),
        length:l.length,stiffness:l.stiffness,damping:l.damping}:{})}))};
  }
@@ -548,7 +604,7 @@ async function start(){
    const vector=(a,n=3)=>Array.isArray(a)&&a.length===n&&a.every(k=>bounded(k,-32,32));
    const bool=n=>typeof n==='boolean';
    const {settings:s,parts:list,links:edges,robot:r}=plan;
-   if(plan.version!==1||!Array.isArray(list)||!Array.isArray(edges)||list.length<2||list.length>152||edges.length>300||
+   if(plan.version!==1||!Array.isArray(list)||!Array.isArray(edges)||list.length<2||list.length>cap.parts||edges.length>cap.links||
      !vector(r.feet)||!Number.isFinite(r.yaw)||!bool(r.power)||(r.atBeam!==undefined&&!bool(r.atBeam))||
      (r.atFloor!==undefined&&!bool(r.atFloor))||(r.atFloor&&r.atBeam)||
      !bounded(s.gravity,-25,25)||!bounded(s.gain,0,200)||!bounded(s.wind??0,-35,35)||
@@ -558,43 +614,60 @@ async function start(){
    if(r.guardTrial!==undefined&&(r.atBeam||r.atFloor||plan.atSprings||!bounded(r.guardTrial?.mass,1,65)||
      !bool(r.guardTrial.far??false)||typeof r.guardTrial.from!=='string'||!Object.hasOwn(throws,r.guardTrial.from)))return false;
    if(r.damage!==undefined&&!validDamage(r.damage))return false;
-   if(!validMind(r.mind))return false;
+   if(!validMind(r.mind)||!validTown(plan.town,list.length)||plan.clock!==undefined&&!(plan.clock&&bounded(plan.clock.t,0,1)&&bounded(plan.clock.day,0,9999))||!bounded(plan.cell??1,0,1))return false;
    if(r.pose!==undefined&&(!Array.isArray(r.pose)||r.pose.length!==13||
      !r.pose.every(a=>vector(a,7)&&Math.abs(Math.hypot(...a.slice(3))-1)<.01)))return false;
    if(!list.every((o,i)=>(i===0?o.type==='base'&&o.fixed:i===1?o.type==='deck'&&!o.fixed:catalog.includes(o.type)||o.type==='custom')&&
      (o.type==='custom'?validateSketch(o.data):!o.data)&&vector(o.pos)&&vector(o.rot,4)&&Math.abs(Math.hypot(...o.rot)-1)<.01&&
      (o.surface===undefined||typeof o.surface==='string'&&Object.hasOwn(surfaces,o.surface))&&
      (o.paint===undefined||typeof o.paint==='string'&&Object.hasOwn(paints,o.paint))&&bool(o.fragment??false)&&
-     bounded(o.mass,1,500)&&bool(o.fixed)&&bool(o.active)&&bounded(o.gain??100,0,200)&&bounded(o.rpm,-240,240)))return false;
+     bounded(o.mass,1,500)&&bool(o.fixed)&&bool(o.active)&&bounded(o.gain??100,0,200)&&bounded(o.charge??0,0,1)&&bounded(o.open??0,0,1)&&bounded(o.rpm,-240,240)&&
+     (o.cutout===undefined||o.type==='fan'&&o.cutout===true&&!o.active)&&
+     (o.job===undefined||o.type==='printer'&&o.job&&printable.includes(o.job.type)&&bounded(o.job.t,0,1)&&['robot','player'].includes(o.job.owner))&&
+     (o.channel===undefined||Number.isInteger(o.channel)&&o.channel>=0&&o.channel<channels.length)))return false;
    return edges.every(l=>[l.a,l.b].every(k=>Number.isInteger(k)&&list[k])&&l.a!==l.b&&
-    (['weld','hinge'].includes(l.kind)||flexible(l.kind)&&vector(l.end)&&bounded(l.length,.05,40)&&
+    (['weld','hinge'].includes(l.kind)||l.kind==='slide'&&list[l.a].type==='piston'&&
+      (l.slideA===undefined&&l.slideB===undefined&&l.reach===undefined||vector(l.slideA)&&vector(l.slideB)&&bounded(l.reach,0,1.401))||flexible(l.kind)&&vector(l.end)&&bounded(l.length,.05,40)&&
       bounded(l.stiffness,50,15000)&&bounded(l.damping,0,1500))&&['x','y','z'].includes(l.axis)&&vector(l.pos));
  }
- function restore(plan){
+ function restore(plan,back=null){
    if(!valid(plan))throw Error('Файл сцены не подходит');
-   clear();atBeam=!!plan.robot.atBeam;atFloor=!!plan.robot.atFloor;
+   clear();setReturn(back);atBeam=!!plan.robot.atBeam;atFloor=!!plan.robot.atFloor;
    atSprings=!!plan.atSprings;
    guardTrial=plan.robot.guardTrial?{...plan.robot.guardTrial}:null;
    settings={...defaultSettings(),...plan.settings};configureWorld(world,settings);
    for(const p of plan.parts)spawn(p.type,V3(...p.pos),new Q(...p.rot).normalize(),p);
    [base,deck]=objects;bearing(world,base,deck);
    for(const l of plan.links)connect(objects[l.a],objects[l.b],l.kind,V3(...l.pos),l.axis,
-     flexible(l.kind)?{...l,end:V3(...l.end)}:undefined);
+     flexible(l.kind)?{...l,end:V3(...l.end)}:l.kind==='slide'?{slideA:l.slideA,slideB:l.slideB,reach:l.reach,legacySlide:!l.slideA}:undefined);
+   // Ignore the old robot and shallow resting contact (e.g. launch pad).
+   const stale=b=>b===deck.body||robot.bodies.includes(b);
+   for(const o of objects)if(!o.fixed&&o!==deck&&!attached(o).length&&overlap(world,[pose(o)],b=>b===o.body||stale(b))>.035)
+     untangle(world,[o],stale);
    robot.reset(V3(...plan.robot.feet),plan.robot.yaw);if(!plan.robot.power)robot.setPower(false);
    robot.mechanics.load(plan.robot.damage);
    if(plan.robot.pose)robot.restorePose(plan.robot.pose);
-   mind.reset(plan.robot.mind);
+   mind.reset(plan.robot.mind);mind.dream.load(plan.town,objects);tech.load(plan.clock);mind.daily.cell=plan.cell??1;
    sync();select(robot);
  }
  function remember(sceneChange=false){
    const view=sceneChange?{az,elev,zoom,focus:focus.clone(),force:roller.force,aim:roller.aim}:null;
-   history.push({plan:snapshot(),view});if(history.length>35)history.shift();$('undo').disabled=false;
+   history.push({plan:snapshot(),view,force:roller.force,aim:roller.aim,returnScene,routeTrial,hearingTrial,mission:mission?.copy(objects,links)});
+   if(history.length>35)history.shift();
+   $('undo').disabled=false;
  }
  function undo(){
    if(!history.length)return;
-   const {plan,view}=history.pop();
-   if(view){roller.force=view.force;roller.aim=view.aim}
-   restore(plan);mind.pauseAfterUndo();
+   const entry=history.at(-1),{plan,view}=entry;
+   if(!valid(plan))return toast('Не удалось отменить · сцена сохранена в истории');
+   const previousCreate=mind.settings.create;
+   roller.force=entry.force;roller.aim=entry.aim;
+   restore(plan,entry.returnScene);
+   routeTrial=entry.routeTrial;hearingTrial=entry.hearingTrial;
+   if(entry.mission)resumeMission(entry.mission);
+   history.pop();
+   if(previousCreate!==mind.settings.create)try{storage?.setItem('kinetica_fabrication',mind.settings.create?'1':'0')}catch{}
+   mind.pauseAfterUndo();keepBase(true);
    if(view){az=view.az;elev=view.elev;zoom=view.zoom;focus.copy(view.focus)}
    $('undo').disabled=!history.length;sound('latch',.6,.8);toast('Изменение отменено');
  }
@@ -607,13 +680,13 @@ async function start(){
     rotate:'Тяни мышью · X Y Z меняют ось · Сейчас '+turnAxis.toUpperCase()};
    if(flexible(tool))msg[tool]=(tool==='spring'?'Пружина':'Трос')+
      (firstLink?' · Укажи точку на другой детали':' · Выбери первую точку крепления');
-   $('guide').textContent=driver?'':placing?'ЛКМ · Поставить     R · Повернуть     Shift · Ещё     Esc · Отмена':msg[tool]||'';
+   $('guide').textContent=driver?'':placing?placing.keys?'Стрелки · Позиция   PgUp/PgDn · Высота   Enter · Поставить   Esc · Отмена':'ЛКМ · Поставить     R · Повернуть     Shift · Ещё     Esc · Отмена':msg[tool]||'';
  }
  function switchTool(id){
    if(ghost){scene.remove(ghost);ghost=null}
    firstLink=null;firstAnchor=null;placing=null;tool=id;drag=null;
    for(const b of $('toolbar').querySelectorAll('button'))b.classList.toggle('on',b.id===tool||b.id==='grid'&&grid);
-   for(const b of $('rack').children)b.classList.remove('on');
+   for(const b of $('rack').querySelectorAll('.slot'))b.classList.remove('on');
    view.style.cursor=tool==='cursor'?'default':'crosshair';guidance();
  }
  function choose(id){
@@ -624,6 +697,12 @@ async function start(){
    if(id==='undo')return undo();
    switchTool(tool===id?'cursor':id);
  }
+ let page='basics',showRack=()=>{};
+ const hints={ball:'Катится и прыгает. К-01 любит играть им',barrel:'Тяжёлая, катится на боку',piston:'Выдвигает шток. Поставь сверху площадку',
+   fan:'Дует вперёд и сам получает отдачу',magnet:'Притягивает детали ближе 3 м',jumper:'Подбрасывает всё, что на него упадёт',
+   button:'Под грузом включает устройства своего канала',gate:'Открываются кнопкой или вручную',
+   solar:'Днём даёт энергию. Поверни синей стороной к окнам и не загораживай',battery:'Копит энергию для фонарей, принтера, зарядки и телепорта',lamp:'Освещает ангар ночью',
+   charger:'К-01 подходит сюда зарядиться',printer:'Печатает детали и выдаёт на лоток перед собой',conveyor:'Возит всё, что положат на ленту',teleport:'Поставь две площадки: предметы и робот прыгают между ними',drone:'Летает за К-01 и носит ему детали'};
  function catalogUI(){
    for(const el of document.querySelectorAll('[data-i]'))el.innerHTML=icon(el.dataset.i);
    for(const [id,title] of Object.entries(tools)){
@@ -638,27 +717,39 @@ async function start(){
    const fill=new T.DirectionalLight(0xfff6ea,3);fill.position.set(1,4,3);
    studio.add(fill,new T.HemisphereLight(0xffffff,0x8292ae,1.35));
    renderer.setSize(180,136,false);
-   for(const [i,t] of catalog.entries()){
+   const racks={basics:document.createElement('div'),gadgets:document.createElement('div'),techs:document.createElement('div')};
+   const tabs=document.createElement('div');tabs.className='tabs';$('rack').append(tabs);
+   showRack=id=>{
+     page=id;for(const [k,el] of Object.entries(racks))el.hidden=k!==id;
+     for(const b of tabs.children)b.classList.toggle('on',b.dataset.page===id);
+   };
+   for(const [id,label] of [['basics','Детали'],['gadgets','Устройства'],['techs','Техника']]){
+     const b=document.createElement('button');b.textContent=label;b.dataset.page=id;b.onclick=()=>showRack(id);tabs.append(b);
+     racks[id].className='page';$('rack').append(racks[id]);
+   }
+   for(const t of catalog){
+     const home=basics.includes(t)?basics:techs.includes(t)?techs:gadgets,i=home.indexOf(t);
      const m=makeModel(t);studio.add(m);if(t==='motor')m.position.y=.14;
      lens.position.set(t==='wheel'?4:2.6,2.1,4.1);lens.lookAt(zero);
      const size=parts[t][1];
-     lens.zoom=(t==='beam'?2.29:t==='panel'?1.82:1.37)/Math.max(...size);lens.updateProjectionMatrix();
+     lens.zoom=(t==='beam'?2.29:t==='panel'?1.82:t==='conveyor'?2:1.37)/Math.max(...size);lens.updateProjectionMatrix();
      renderer.render(studio,lens);
      const b=document.createElement('button');
      b.className='slot';b.dataset.item=t;
      b.innerHTML='<span class="num">'+(i+1)+'</span><img draggable="false" alt="" src="'+view.toDataURL()+'">'+parts[t][0];
-     b.onclick=()=>startPlace(t);$('rack').append(b);studio.remove(m);
+     b.title=hints[t]||'';
+     b.onclick=e=>startPlace(t,null,e.detail===0);racks[home===basics?'basics':home===techs?'techs':'gadgets'].append(b);studio.remove(m);
    }
    const demo=new T.Group();
    buildRover((t,p,r)=>{const m=makeModel(t);m.position.copy(p);m.quaternion.copy(r);demo.add(m);return m},()=>{},V3(0,-.62,0));
    studio.add(demo);lens.zoom=.52;lens.updateProjectionMatrix();renderer.render(studio,lens);
    const rover=document.createElement('button');rover.className='slot';rover.id='rover';
    rover.innerHTML='<span class="num">8</span><img draggable="false" alt="" src="'+view.toDataURL()+'">Тележка';
-   rover.title='Собрать тележку из девяти деталей';rover.onclick=addRover;$('rack').append(rover);
+   rover.title='Собрать тележку из девяти деталей';rover.onclick=addRover;racks.basics.append(rover);
    const b=document.createElement('button');b.className='slot';b.id='sketch';
    b.innerHTML='<span style="display:grid;place-items:center;height:52px;color:var(--hot)">'+icon('plus',28)+'</span>Чертёж';
    b.title='Нарисовать свою деталь';b.onclick=()=>{showModal('Новая деталь','');openSketch($('modalBody'),data=>{modal.close();startPlace('custom',data)})};
-   $('rack').append(b);
+   racks.basics.append(b);showRack('basics');
    renderer.shadowMap.enabled=true;resize();
  }
  const btn=(id,label,pic,classes='')=>'<button id="'+id+'" class="'+classes+'">'+(pic?icon(pic,16):'')+label+'</button>';
@@ -668,18 +759,39 @@ async function start(){
  const slider=(id,title,value,min,max,unit,step=1)=>line(title,'<b id="'+id+'Val">'+value+unit+'</b>')+
    '<input aria-label="'+title+'" type="range" id="'+id+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+value+'">';
  function track(id,unit,cb){
-   const el=$(id);el.onpointerdown=()=>remember();
-   el.oninput=()=>{$(id+'Val').textContent=el.value+unit;cb(+el.value)};
+   const el=$(id),sceneSetting=!['quality','effectsVolume','voiceVolume','talkRate'].includes(id);
+   let last=el.value,entry=null,until=0,pointer=false;
+   const finish=()=>{entry=null;pointer=false};
+   el.onpointerdown=()=>{entry=null;pointer=true};
+   el.onblur=el.onlostpointercapture=el.onpointercancel=finish;
+   el.oninput=()=>{
+     if(el.value===last)return;
+     const now=performance.now();
+     if(sceneSetting&&(!entry||history.at(-1)!==entry||!pointer&&now>until)){
+       remember();entry=history.at(-1);
+     }
+     last=el.value;until=now+800;
+     $(id+'Val').textContent=last+unit;cb(+last);
+   };
  }
  const click=(id,fn)=>{$(id).onclick=fn};
  const roller={force:2.6,aim:'camera'};
- const aiUI=mindPanel({mind,robot,lab,storage,remember,showModal,select,paint,btn,toggle,line,modal,toast,
+ const aiUI=mindPanel({mind,tech,icon,robot,lab,storage,remember,showModal,select,paint,btn,toggle,line,modal,toast,
+   showSite:b=>{
+     followMind=followFall=false;
+     focus.set(b.x,1.3,b.z);az=Math.atan2(-b.x,-b.z)+.35;elev=.38;zoom=Math.max(8,b.r*3);
+   },
    invent:(goal,options)=>{drive(false);switchTool('cursor');select(robot);
      if(!robot.powered||robot.fault||robot.fallen)return toast('Сначала поставь исправного К-01 на ноги');
      if(mind.invent(goal,options))setPause(false);
      select(robot);
    },
-   command:(action,o)=>{drive(false);switchTool('cursor');mind.order(action,o);select(robot);setPause(false)}});
+   command:(action,o)=>{
+     if(action==='praise')return mind.order(action);
+     drive(false);switchTool('cursor');
+     const accepted=mind.order(action,o);
+     select(robot);setPause(false);return accepted;
+   }});
  const panel=diagnostics({robot,remember,recallRobot,toast,select,sound,slider,track,icon,
    hideToast:()=>{$('toast').className=''},
    axis:()=>camera.getWorldDirection(V3())});
@@ -691,7 +803,9 @@ async function start(){
    let html='<section>'+section(bot?'Робот':stand?'Платформа':'Деталь',bot?'robot':'box',
      '<button id="focus" title="В центре камеры · F">'+icon('focus',17)+'</button>');
    if(bot){
-     html+='<div class="title"><strong>К-01</strong>'+toggle('power',robot.powered,'Питание робота')+'</div>'+
+     html='<section id="robotDock"><div class="title"><button id="focus" title="Найти К-01 · F">'+icon('focus',16)+'К-01</button>'+
+      '<button id="recall" title="Вернуть К-01 на стенд">'+icon('restart',14)+'Вернуть</button>'+toggle('power',robot.powered,'Питание робота')+'</div>'+
+      aiUI.controls()+'</section>'+aiUI.soul()+'<section id="sensors">'+
      '<div class="title"><span class="status" id="state"></span><small id="footCount" title="Сколько стоп касается опоры"></small></div>'+
      '<small class="title" id="handStatus"><span id="handAction"></span><span id="handCount" title="Сколько рук опирается на поверхность"></span></small>'+
      (guardTrial?'<label class="line" for="throwFrom">Бросок<select id="throwFrom" title="Относительно К-01">'+
@@ -708,15 +822,13 @@ async function start(){
        '<option value="back">Назад</option><option value="left">Влево</option>'+
        '<option value="right">Вправо</option></select></label>':'')+
      (guardTrial?'':btn('push','Толкнуть','impulse','wide primary'))+
-     '<div class="controls">'+btn('drive','Управлять','robot')+btn('recall','Вернуть','restart')+'</div>'+
-     aiUI.controls()+
      (atFloor?'<div class="line">Серия · 4,3 вперёд и 3 м/с вбок</div><div class="controls">'+
        btn('pairLeft','Затем влево')+btn('pairRight','Затем вправо')+'</div>':'')+
      '</section><section class="service">'+section('Повреждения','bolt',toggle('damage',robot.mechanics.enabled,'Повреждения К-01'))+
      '<button class="wide" id="diagnose">'+icon('sliders',16)+'<span id="damageSummary">Диагностика</span></button>';
    }else{
      panel.open(false);
-     html+='<div class="title"><strong>'+(vehicle?'Тележка':name(selected))+'</strong>'+(selected.rotor?toggle('power',selected.active,'Питание детали'):'')+'</div>';
+     html+='<div class="title"><strong>'+(vehicle?'Тележка':name(selected))+'</strong>'+(devices.includes(selected.type)?toggle('power',selected.active,'Питание детали'):'')+'</div>';
      if(vehicle)html+=btn('ride','Управлять · V','play','wide primary');
      if(!stand){
        html+=slider('mass','Масса',selected.mass,1,500,' кг');
@@ -725,9 +837,21 @@ async function start(){
          '</select></label><div class="readings"><span id="speed"></span><span id="spin"></span><span id="energy"></span></div>';
        if(selected.type==='motor')html+=slider('rpm','Обороты',selected.rpm,-240,240,' об/мин');
        if(selected.type==='gyro')html+=slider('partGain','Мощность гироскопа',selected.gain,0,200,'%');
+       if(selected.type==='piston')html+=slider('partGain','Ход штока',selected.gain,0,200,'%')+slider('rpm','Скорость',Math.abs(selected.rpm)||10,10,240,'');
+       if(selected.type==='fan')html+=slider('rpm','Тяга',selected.rpm,-240,240,'');
+       if(selected.type==='conveyor')html+=slider('rpm','Скорость ленты',selected.rpm,-240,240,'');
+       if(selected.type==='printer')html+='<label class="line" for="printWhat">Печатать<select id="printWhat">'+printable.map(t=>'<option value="'+t+'">'+parts[t][0]+'</option>').join('')+'</select></label>'+btn('printGo','Напечатать','plus','wide primary');
+       if(techs.includes(selected.type))html+='<div class="line" id="gridInfo"></div>';
+       if(devices.includes(selected.type))html+='<div class="line" id="deviceInfo"></div>';
+       if(selected.type==='printer')html+=btn('cancelPrint','Отменить заказ','trash','wide');
+       if(selected.type==='magnet')html+=slider('partGain','Сила магнита',selected.gain,0,200,'%');
+       if(selected.type==='jumper')html+=slider('partGain','Упругость',selected.gain,0,200,'%');
+       if(selected.type==='button'||devices.includes(selected.type)&&!['gyro','charger','drone'].includes(selected.type))html+='<label class="line" for="channel">Кнопка<select id="channel">'+
+         channels.map((n,i)=>'<option value="'+i+'">'+(i?n:selected.type==='button'?'Не подключена':n)+'</option>').join('')+'</select></label>';
        html+=aiUI.partControls();
        html+='<div class="controls">'+btn('fix',selected.fixed?'Отпустить':'Закрепить','pin')+btn('delete','Убрать','trash')+'</div>';
        if(attached(selected).length)html+=btn('disconnect','Разъединить · '+attached(selected).length,'weld','wide');
+       if(selected.type==='piston'&&!attached(selected).some(l=>l.slider===selected))html+=btn('platform','Поставить площадку','plus','wide primary');
        if(selected.type==='motor'&&!attached(selected).some(l=>l.drive))html+=btn('mount','Установить колесо','hinge','wide primary');
        if(selected.type==='gyro'||selected.type==='motor'){
          const welded=attached(selected).some(l=>l.kind==='weld');
@@ -741,8 +865,10 @@ async function start(){
      '<div class="meter"><span>Наклон стенда</span><b id="tilt"></b></div><div class="indicator"><u id="tiltBar"></u></div>'+
      slider('gain','Мощность',settings.gain,0,200,'%')+
      '<div class="line"><span>Оси</span><label><input id="gx" type="checkbox" '+(settings.x?'checked':'')+'> X</label><label><input id="gz" type="checkbox" '+(settings.z?'checked':'')+'> Z</label></div></section>';
-   $('inspect').innerHTML=html;
-   aiUI.bind(selected);
+   const inspector=$('inspect'),switching=bot!==!!$('robotDock');
+   inspector.innerHTML=bot?html:html+aiUI.soul();
+   if(switching)inspector.scrollTop=0;
+   aiUI.bind(selected);aiUI.bindSoul();
    click('focus',()=>aim());
    click('stabilizer',()=>{remember();settings.stabilizer=!settings.stabilizer;select(selected)});
    for(const k of ['x','z'])click('g'+k,()=>{remember();settings[k]=$('g'+k).checked});
@@ -800,16 +926,45 @@ async function start(){
          world.forEachRigidBody(b=>b.wakeUp());
        };
        track('mass',' кг',n=>{selected.mass=n;selected.collider.setMass(n);selected.body.recomputeMassPropertiesFromColliders();selected.body.wakeUp()});
-       if($('disconnect'))click('disconnect',()=>{remember();attached(selected).forEach(detach);select(selected)});
-       if(selected.rotor)click('power',()=>{remember();selected.active=!selected.active;attached(selected).forEach(updateDrive);select(selected)});
-       if(selected.type==='motor')track('rpm',' об/мин',n=>{selected.rpm=n;attached(selected).forEach(updateDrive)});
-       if(selected.type==='gyro')track('partGain','%',n=>{selected.gain=n});
-       if($('mount'))click('mount',()=>{
-         if(objects.length>=152||links.length>=300)return toast('Достигнут предел деталей');
+       if($('disconnect'))click('disconnect',()=>{
+         const mates=attached(selected).map(l=>l.a===selected?l.b:l.a);remember();attached(selected).forEach(detach);
+         for(const o of [selected,...mates])if(!attached(o).length&&mutable(o))untangle(world,[o]); // шарнир разрешал им пересекаться
+         select(selected);
+       });
+       if($('power'))click('power',()=>{remember();delete selected.cutout;selected.active=!selected.active;selected.control='player';attached(selected).forEach(updateDrive);select(selected)});
+       if($('channel')){
+         $('channel').value=channelOf(selected);
+         $('channel').onchange=()=>{remember();selected.channel=+$('channel').value;selected.signal=selected.control=undefined;$('channel').blur()};
+       }
+       if(['piston','fan','conveyor'].includes(selected.type))track('rpm','',n=>{selected.rpm=n});
+       if($('cancelPrint'))click('cancelPrint',()=>{
+          if(!selected.job)return;
+          remember();selected.job=null;selected.full=selected.noRoom=false;telemetry();toast('Заказ отменён');
+        });
+        if($('printGo'))click('printGo',()=>{
+         const o=selected;if(o.job)return toast('Уже печатает: '+parts[o.job.type][0].toLowerCase());
+         if(objects.length>=cap.parts)return toast('Достигнут предел деталей');
+         const room=availableParts(objects);
+         remember();tech.print(o,$('printWhat').value);toast(room?'Печатаю · деталь появится на лотке':'Печатаю · для выдачи освободи место');
+       });
+       if($('platform'))click('platform',()=>{
+         if(!availableParts(objects)||links.length>=cap.links)return toast('Достигнут предел деталей');
+         const m=selected,rot=q(m.body.rotation()),p=v(m.body.translation()).add(V3(0,.49,0).applyQuaternion(rot));
+         if(!vacant(new R.Cuboid(.48,.08,.48),p,rot,[m]))return toast('Над поршнем занято. Освободи место');
          remember();
+         const top=spawn('custom',p,rot,{mass:18,paint:'sun',data:{points:[[-.5,-.1],[.5,-.1],[.5,.1],[-.5,.1]],depth:1}});
+         connect(m,top,'slide',v(m.body.translation()).add(V3(0,.41,0).applyQuaternion(rot)),'y');
+         select(m);sound('latch');mind.notice(top);toast('Площадка на штоке · Включи поршень');
+       });
+       if(selected.type==='motor')track('rpm',' об/мин',n=>{selected.rpm=n;attached(selected).forEach(updateDrive)});
+       if($('partGain'))track('partGain','%',n=>{selected.gain=n});
+       if($('mount'))click('mount',()=>{
+         if(!availableParts(objects)||links.length>=cap.links)return toast('Достигнут предел деталей');
          const m=selected, pos=v(m.body.translation()), rot=q(m.body.rotation());
          const dir=V3(1,0,0).applyQuaternion(rot);
          pos.addScaledVector(dir,dir.dot(v(camera.position).sub(pos))>=0?.48:-.48);
+         if(!vacant(fitting('wheel'),pos,rot,[m]))return toast('Сбоку от мотора занято. Освободи место для колеса');
+         remember();
          const wheel=spawn('wheel',pos,rot);
          connect(m,wheel,'hinge',pos,'x');select(m);
          sound('latch');
@@ -830,6 +985,35 @@ async function start(){
      $('spin').textContent=Math.round(v(b.angvel()).length()*30/PI)+' об/мин';
      $('energy').textContent=Math.round(kineticEnergy(b))+' Дж';
    }
+   const power=$('power');
+    if(power){
+      const on=!!(selected===robot?robot.powered:selected.active);
+      if(power.getAttribute('aria-checked')!==String(on)){
+        power.setAttribute('aria-checked',String(on));power.classList.toggle('on',on);
+      }
+      const info=$('deviceInfo');
+      if(info){
+        const o=selected,c=channelOf(o);
+        const description=o.cutout?'Двигатель отсоединился · включи вручную':o.type==='gate'?(o.stuck?'Створка зажата':o.open>=1?'Открыто':o.open>0?(on?'Открывается':'Закрывается'):'Закрыто'):(on?'Включено':'Выключено');
+        const control=o.control==='button'&&on===o.signal?' · кнопка '+c:
+          o.signal!==undefined&&on!==o.signal?' · до смены сигнала '+c:'';
+        const text=description+control+(techs.includes(o.type)?'':' · автономное питание');
+        if(text!==info.textContent){
+          info.textContent=text;power.setAttribute('aria-label','Питание детали · '+text);power.title=text;
+        }
+      }
+    }
+    if($('cancelPrint'))$('cancelPrint').hidden=!selected.job;
+    if($('gridInfo')){
+     const g=tech.grid,o=selected,pc=n=>Math.round(n*100)+'%';
+     const text=o.type==='solar'?(o.shade?'Панель в тени. ':'')+'Даёт '+pc((o.output||0)/1.25)+' мощности':o.type==='battery'?'Заряд '+pc(o.charge??.5):
+       o.type==='teleport'?(!o.linked?'Поставь вторую площадку':o.busy?'Выход занят':'Связан с другой площадкой'):
+       o.type==='printer'?(o.job?(o.job.owner==='robot'&&!mind.settings.create?'Печать К-01 на паузе':o.noRoom?'Готово · освободи место в ангаре':o.full&&o.job.t>=1?'Лоток занят, жду':'Печатает · '+pc(o.job.t)):'Свободен'):o.type==='drone'?(o.cargo?'Несёт груз':o.task?'Летит за деталью':'Сопровождает К-01'):'';
+     const net=g.room&&g.stored>0?'Аккумуляторы · '+pc(g.stored):
+        ['battery','solar'].includes(o.type)?'Нет запаса энергии':o.type==='teleport'?'Линия ангара · прыжок доступен':
+        'Линия ангара · '+(o.type==='drone'?'снижена скорость':'пониженная мощность');
+     const line0=text+(text?' · ':'')+net;if($('gridInfo').textContent!==line0)$('gridInfo').textContent=line0;
+   }
    if($('span0'))attached(selected).filter(l=>l.end).forEach((l,i)=>{
      const gap=mountedPoint(l.a,l.anchor).distanceTo(mountedPoint(l.b,l.end));
      const display=$('span'+i);
@@ -842,10 +1026,10 @@ async function start(){
        $('helmetLoad').textContent=reading?' '+reading.helmet.toFixed(1).replace('.',',')+' Н·с':'—';
      }
      const {dodge,dodgeSide}=robot.balance;
-     const status=$('state'),phase=robot.fault||robot.balance.phase||robot.balance.guard||dodge||robot.state;
+     const status=$('state'),phase=!robot.powered?'Питание выключено':robot.fault||robot.balance.phase||robot.balance.guard||dodge||robot.state;
      if(status.textContent!==phase)status.textContent=phase;
      status.classList.toggle('off',!robot.powered||!!robot.fault);
-     $('drive').disabled=!!robot.fault;
+     $('drive').disabled=!robot.powered||!!robot.fault;
      const {contacts,hands=0,grips=0,action=''}=robot.balance;
      const contactText='Опора ног '+contacts+'/2';
      if($('footCount').textContent!==contactText)$('footCount').textContent=contactText;
@@ -863,7 +1047,7 @@ async function start(){
    $('tiltBar').style.background=angle>6?'var(--hot)':'var(--cyan)';
  }
  function throwBox(){
-   if(objects.length>=152)return toast('Достигнут предел деталей');
+   if(!availableParts(objects))return toast('Достигнут предел деталей');
    const [start,speed]=trajectory(guardTrial),rot=yawQ(robot.yaw);
    const from=V3(...start).applyQuaternion(rot).add(robot.feet());
    if(world.intersectionWithShape(from,rot,new R.Cuboid(.45,.45,.45))||
@@ -884,7 +1068,7 @@ async function start(){
    remember();
    const frame=yawQ(robot.yaw);
    followFall=true;
-   robot.push(V3(0,.1,1).normalize().applyQuaternion(frame),4.3);
+   robot.push(V3(0,.1,1).normalize().applyQuaternion(frame),4.3);mind.hurt('push',1.5);
    nextShove={ticks:20,direction:V3(side,.1,0).normalize().applyQuaternion(frame)};
    $('toast').className='';
    if(paused)toast('Пробел · Начать серию');
@@ -893,7 +1077,7 @@ async function start(){
    remember();
    nextShove=null;
    followFall=atFloor&&!driver&&roller.force>3.25;
-   robot.push(shoveDirection(),roller.force);sound('impact',.15+roller.force*.06,1.16);
+   robot.push(shoveDirection(),roller.force);mind.hurt('push',roller.force/2.6);sound('impact',.15+roller.force*.06,1.16);
    if(paused)toast('Нажми пробел, чтобы увидеть толчок');
  }
  const mutable=o=>o&&o!==deck&&o!==base&&o!==robot;
@@ -903,7 +1087,7 @@ async function start(){
  }
  function anchor(o){
    if(!mutable(o))return toast('Выбери свободную деталь');
-   remember();fix(o,!o.fixed);select(o);toast(o.fixed?'Закреплено':'Деталь свободна');
+   remember();mission?.touched(o);fix(o,!o.fixed);select(o);toast(o.fixed?'Закреплено':'Деталь свободна');
  }
  function setPause(on){
    if(!on&&atSprings&&$('toast').dataset.start)$('toast').className='';
@@ -930,19 +1114,48 @@ async function start(){
    }
  }
  const ghostMat=new T.MeshStandardMaterial({color:0x61ffdc,emissive:0x155655,transparent:true,opacity:.59,depthWrite:false});
- function startPlace(type,data){
+ function startPlace(type,data,keys=false){
    if(driver)drive(false);
    switchTool('place');
    const custom=data?customModel(data):null;
-   placing={type,data,custom};ghost=custom?.root||makeModel(type);
+   placing={type,data:data||undefined,custom,keys};ghost=custom?.root||makeModel(type);
    ghost.traverse(m=>{if(m.isMesh){m.material=ghostMat;m.castShadow=false}});
    scene.add(ghost);rot.identity();offsetY=0;
    const slot=type==='custom'?$('sketch'):document.querySelector('[data-item="'+type+'"]');
-   slot.classList.add('on');guidance();preview();
+   placing.slot=slot;
+    if(keys){cursor.x=innerWidth*.405;cursor.y=innerHeight*.69;view.focus({preventScroll:true})}
+    slot.classList.add('on');guidance();preview();
  }
- function preview(){
+ function keyPlacement(e){
+    if(!placing||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','PageUp','PageDown','Enter','NumpadEnter'].includes(e.code))return false;
+    if(e.target!==view&&e.target!==document.body)return false;
+    e.preventDefault();
+    if(!placing.keys){placing.keys=true;view.focus({preventScroll:true});guidance()}
+    const step=e.shiftKey?4:18;
+    switch(e.code){
+      case 'ArrowUp':cursor.y-=step;break;
+      case 'ArrowDown':cursor.y+=step;break;
+      case 'ArrowLeft':cursor.x-=step;break;
+      case 'ArrowRight':cursor.x+=step;break;
+      case 'PageUp':offsetY=clamp(offsetY+.15,0,9);break;
+      case 'PageDown':offsetY=clamp(offsetY-.15,0,9);break;
+      default:
+        if(!e.repeat){
+          const slot=placing.slot;
+          install(e.shiftKey);
+          if(!placing){tabFocus=true;slot.focus({preventScroll:true})}
+        }
+        return true;
+    }
+    const rack=$('rack').getBoundingClientRect(),inspector=$('inspect').getBoundingClientRect();
+    cursor.x=clamp(cursor.x,$('toolbar').getBoundingClientRect().right+12,(inspector.left||innerWidth)-12);
+    cursor.y=clamp(cursor.y,72,(rack.top||innerHeight)-8);
+    preview();return true;
+  }
+  function preview(){
    let h=pick(robot);
-   ghost.visible=!!h;if(!h)return;
+   ghost.visible=!!h;
+   if(!h){placing.free=false;placing.key=placing.at=null;return}
    let normal=h.face.normal.clone().transformDirection(h.object.matrixWorld);
    if(normal.dot(ray.ray.direction)>0)normal.negate();
    if(h.item===deck&&normal.y>.65)normal=up.clone().applyQuaternion(deck.root.quaternion);
@@ -957,35 +1170,48 @@ async function start(){
      extent=0;for(let i=0;i<a.length;i+=3)extent=Math.max(extent,-local.dot(new V().fromArray(a,i)));
    }else extent=support(placing.type,rot,normal);
    p.addScaledVector(normal,extent+.012);p.y+=offsetY;
-   ghost.position.copy(p.clamp(worldMin,worldLimit));ghost.quaternion.copy(rot);
+   p.clamp(worldMin,worldLimit);
+   // Место занято? Деталь сама прижимается к соседям, а если места нет, силуэт краснеет.
+   const key=p.toArray().concat(rot.toArray()).map(n=>n.toFixed(3)).join()+objects.length+(paused?'':Math.floor(performance.now()/150));
+   if(placing.key!==key){
+     placing.key=key;placing.fit??=fitting(placing.type,placing.custom);
+     const r=settle(world,[{f:placing.fit,p:p.clone(),q:rot.clone()}]);
+     placing.free=r.ok;placing.at=p.clone().add(r.shift);
+   }
+   ghost.position.copy(placing.at);ghost.quaternion.copy(rot);
+   ghostMat.color.set(placing.free?0x61ffdc:0xff4a3a);ghostMat.emissive.set(placing.free?0x155655:0x5c120a);
  }
  function install(repeat){
-   preview();if(!ghost.visible)return toast('Укажи место на полу или на детали');
-   if(objects.length>=152)return toast('В этой сцене уже 150 деталей');
+   placing.key=null;preview(); // место проверяется в самый момент установки
+   if(!ghost.visible||!placing.at)return toast('Укажи место на полу или на детали');
+   if(!placing.free)return toast('Здесь занято. Сдвинь курсор чуть в сторону');
+   if(!availableParts(objects))return toast('В сцене предел деталей');
    remember();
    let obj=spawn(placing.type,ghost.position,ghost.quaternion,{data:placing.data});
    mind.notice(obj);
    select(obj);sound('latch',1,.98,obj.body.translation());
    if(!repeat)switchTool('cursor');
  }
- function rotateBy(obj,angle){
+ function rotateBy(obj,angle,gesture=null){
    const axis=new V();axis[turnAxis]=1;
    let rotation=new Q().setFromAxisAngle(axis,angle);
    if(placing){rot.premultiply(rotation);preview();return}
    if(!mutable(obj)||attached(obj).length)return toast('Выбери отдельную деталь');
-   const b=obj.body;
-   b.setRotation(rotation.multiply(q(b.rotation())),true);
-   stopBody(b);
-   const p=v(b.translation());
-   const size=sizeOf(obj),n=v(up).applyQuaternion(q(b.rotation()).invert());
-   const extent=obj.data?size.reduce((sum,k,i)=>sum+k*Math.abs(n.toArray()[i])/2,0):support(obj.type,b.rotation(),up);
-   if(p.y<extent)b.setTranslation(p.setY(extent+.01),true);
+   if(Math.abs(angle)<1e-8)return;
+   const b=obj.body,p=v(b.translation()),turn=rotation.multiply(q(b.rotation()));
+   const size=sizeOf(obj),n=v(up).applyQuaternion(q(turn).invert());
+   const extent=obj.data?size.reduce((sum,k,i)=>sum+k*Math.abs(n.toArray()[i])/2,0):support(obj.type,turn,up);
+   if(p.y<extent)p.y=extent+.01;
+   const target=settle(world,[pose(obj,p,turn)],{skip:body=>body===b});
+   if(!target.ok)return toast('Здесь не повернуть · мешает соседняя деталь');
+   if(!gesture?.active){remember();mission?.touched(obj);if(gesture)gesture.active=true}
+   b.setRotation(turn,true);b.setTranslation(p.add(target.shift),true);stopBody(b);
  }
  function assemblyClick(o,hit){
    if(!o||o===robot)return toast('Выбери деталь конструкции');
    if(!firstLink){firstLink=o;firstAnchor=localPoint(o,hit.point);select(o);guidance();return}
    if(firstLink===o){firstLink=null;guidance();return}
-   if(links.length>=300)return toast('Достигнут предел соединений');
+   if(links.length>=cap.links)return toast('Достигнут предел соединений');
    if(o.fixed&&firstLink.fixed)return toast('Освободи одну деталь');
    if((o===deck&&firstLink===base)||(o===base&&firstLink===deck))return toast('Между ними уже есть шаровая опора');
    if(attached(firstLink).some(l=>l.a===o||l.b===o))return toast('Уже соединены');
@@ -996,6 +1222,13 @@ async function start(){
      mind.notice(mutable(o)?o:firstLink);
      toast(tool==='spring'?'Пружина установлена':'Трос установлен');
      select(o.fixed?firstLink:o);sound(tool==='spring'?'spring':'latch');switchTool('cursor');return;
+   }
+   const ram=[firstLink,o].find(p=>p.type==='piston'),load=ram===firstLink?o:firstLink;
+   if(tool==='weld'&&ram&&load.type!=='piston'&&v(load.body.translation()).sub(ram.body.translation()).applyQuaternion(q(ram.body.rotation()).invert()).y>.42){
+     const a=q(ram.body.rotation());
+     if(Math.abs(a.dot(q(load.body.rotation())))<.9995)return toast('Поставь деталь на поршень ровно, без поворота');
+     remember();connect(ram,load,'slide',v(ram.body.translation()).add(V3(0,.41,0).applyQuaternion(a)),'y');
+     select(ram);toast('Деталь закреплена на штоке');sound('latch');switchTool('cursor');return;
    }
    remember();
    const pair=[firstLink,o];
@@ -1008,7 +1241,10 @@ async function start(){
    select(firstLink);
    toast(tool==='weld'?'Детали сварены':drivePart?'Привод подключён':'Шарнир установлен');sound(tool==='weld'?'weld':'latch');switchTool('cursor');
  }
- function cursorAt(e){cursor.x=e.clientX;cursor.y=e.clientY}
+ function cursorAt(e){
+    if(placing?.keys){placing.keys=false;guidance()}
+    cursor.x=e.clientX;cursor.y=e.clientY;
+  }
  view.oncontextmenu=e=>e.preventDefault();
  const fingers=new Map();
  let tap=null,multi=false;
@@ -1089,9 +1325,9 @@ async function start(){
    }else{
      if(!drag.active){
        if(Math.hypot(dx,dy)<4)return;
-       remember();drag.active=true;
+       if(drag.kind!=='rotate'){remember();mission?.touched(drag.obj);drag.active=true}
      }
-     if(drag.kind==='rotate')rotateBy(drag.obj,dx*.016);
+     if(drag.kind==='rotate')rotateBy(drag.obj,dx*.016,drag);
      else updatePull();
    }
    drag.x=e.clientX;drag.y=e.clientY;
@@ -1110,18 +1346,22 @@ async function start(){
        const assembly=p=>{while(p.joint)p=p.parent;return p};
        const parts=robot.mechanics.parts;
        const fragment=assembly(parts[robot.bodies.indexOf(drag.link)]);
+       const hips=v(robot.body.translation()).add(delta);
+       if(!fragment.debris&&overlap(world,[{f:{shape:new R.Cuboid(.3,.86,.24),off:V3(),rot:new Q()},p:hips,q:yawQ(robot.yaw)}],b=>robot.bodies.includes(b))>.05)return; // внутрь детали робота не поставить
        for(const p of parts)if(assembly(p)===fragment){
          const b=p.body;b.setTranslation(v(b.translation()).add(delta),true);stopBody(b);
        }
      }else{
-       const group=new Set([o]),bodies=new Set([o.body]);
+       const group=new Set([o]);
        for(const node of group)for(const l of attached(node)){
          if(flexible(l.kind))continue;
-         group.add(l.a);group.add(l.b);bodies.add(l.a.body);bodies.add(l.b.body);
+         group.add(l.a);group.add(l.b);
        }
        if(group.has(base)||group.has(deck))return;
        const delta=v(drag.target).sub(gripPoint());
-       for(const b of bodies){b.setTranslation(v(b.translation()).add(delta),true);stopBody(b)}
+       shift(group,delta);for(const x of group)stopBody(x.body);
+       // Сквозь чужую деталь не проходит: скользит вдоль неё или остаётся на месте.
+       if(!untangle(world,[...group]).ok)shift(group,delta.negate());
      }
    }
  }
@@ -1137,7 +1377,7 @@ async function start(){
  view.onwheel=e=>{
    e.preventDefault();const step=Math.sign(e.deltaY);
    if(drag?.kind==='pull'){
-     if(drag.link&&!drag.active){remember();drag.active=true}
+     if(drag.link&&!drag.active){remember();mission?.touched(drag.obj);drag.active=true}
      drag.distance=clamp(drag.distance+step*.3,.6,32);updatePull();
    }
    else if(placing){offsetY=clamp(offsetY-step*.15,0,9);preview()}
@@ -1175,7 +1415,8 @@ async function start(){
    click('full',async()=>{modal.close();try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{toast('Браузер не включил полный экран')}});
  }
  function helpUI(){
-   showModal('Первые опыты','<b>К-01 · Интеллект</b><p>I — мастерская, модули и регенерация. Включи автономию, поставь мотор и колесо или поручи сборку в мастерской. К-01 может разбирать твои постройки. Выбери робота и нажми F для слежения. V — взять управление, ЛКМ по детали — применить модуль.</p>'+
+   showModal('Первые опыты','<b>База К-01</b><p>Включи «Интеллект» справа вверху. Робот сам придумает дом, построит его и начнёт развивать базу: энергостанция, мастерская, маяк с дроном, стадион, телепорт и космодром. Карта базы и «Летопись» справа. База сохраняется сама.</p>'+
+    '<b>Техника</b><p>Клавиша 9 листает полку: детали, устройства, техника. Солнечная панель заряжает аккумулятор. Фонарь, принтер, зарядка, конвейер, телепорт и дрон используют общую сеть. Моторы и гироскопы питаются автономно. Поставь два телепорта и положи на один ящик. Запусти дрона, и он будет носить роботу детали.</p><b>К-01 · Интеллект</b><p>I — мастерская, модули и регенерация. Включи автономию, поставь мотор и колесо или поручи сборку в мастерской. К-01 может разбирать твои постройки. Выбери робота и нажми F для слежения. V — взять управление, ЛКМ по детали — применить модуль.</p>'+
     '<b>Удержи равновесие</b><p>Зажми ЛКМ и потяни К-01 за руку или ногу. Колесом мыши меняй глубину захвата. На паузе робот перемещается целиком.</p>'+
     '<p>Поставь «Груз» у края стенда. Выключи стабилизацию, сравни крен и движения К-01. Увеличь силу толчка до 5 м/с и нажми «Толкнуть».</p>'+
     '<b>Уклонение и защита</b><p>Дискета → «Летящий груз». Включи ¼× и брось груз к плечу с 6,5 м. Нажми Ctrl + Z и повтори с 4 м. Смотри, как К-01 меняет опору и когда он прикрывает голову.</p>'+
@@ -1184,7 +1425,7 @@ async function start(){
     '<b>Испытай приводы</b><p>Включи «Повреждения» справа. Выбери узел на схеме и сравни несколько ударов по одному месту. Сначала повреждается броня, затем сам шарнир. Прочность регулируется отдельно. «Ремонт» восстанавливает узлы, а при разрывах собирает робота на старте.</p>'+
     '<b>Собери привод</b><p>На паузе поставь мотор, нажми «Закрепить» и «Установить колесо». Запусти время. Поменяй направление регулятором оборотов. Для ручной сборки выбери шарнир и нажми по двум деталям.</p>'+
     '<b>Проверь физику</b><p>Потяни балку за конец. У детали можно сменить покрытие и сравнить отскок. Для пружины (B) или троса (T) укажи по одной точке на двух деталях. Настрой длину у любой из них. Готовый опыт «Две пружины» находится в меню с дискетой. На паузе клавиша «.» продвигает время на 1/60 с.</p><hr>'+
-    [['ЛКМ','Выбрать или тянуть'],['Колесо','Масштаб или высота новой детали'],['ПКМ / СКМ','Обзор / перемещение'],['WASD · Q E','Камера · высота'],['1–7 · Shift','Деталь · ставить серией'],['8','Тележка с четырьмя моторами'],['R · X Y Z','Поворот · выбор оси'],['J · L · P','Сварка · шарнир · фиксатор'],['G · F','Сетка · фокус'],['V · C','Управлять · вид от первого лица'],['Shift','Прыжок робота'],['Пробел','Пауза'],['Ctrl Z · Esc','Отменить · выход из инструмента']].map(([k,t])=>line('<kbd>'+k+'</kbd>',t)).join(''));
+    [['ЛКМ','Выбрать или тянуть'],['Колесо','Масштаб или высота новой детали'],['ПКМ / СКМ','Обзор / перемещение'],['WASD · Q E','Камера · высота'],['1–8 · 9 · Shift','Деталь · другая полка · ставить серией'],['K · Tab · Enter','Полка · выбор · взять или поставить'],['Стрелки · PgUp / PgDn','Сдвинуть силуэт · изменить высоту'],['8','Тележка с четырьмя моторами'],['R · X Y Z','Поворот · выбор оси'],['J · L · P','Сварка · шарнир · фиксатор'],['G · F','Сетка · фокус'],['V · C','Управлять · вид от первого лица'],['Shift','Прыжок робота'],['Пробел','Пауза'],['Ctrl Z · Esc','Отменить · выход из инструмента']].map(([k,t])=>line('<kbd>'+k+'</kbd>',t)).join(''));
  }
  // Миссии. Кольцо на полу показывает, куда ставить ящик.
  let mission=null;
@@ -1192,28 +1433,69 @@ async function start(){
    new T.MeshBasicMaterial({color:0xff813f,toneMapped:false}));
  ring.rotation.x=-PI/2;ring.visible=false;scene.add(ring);
  function startMission(id){
-   modal.close();remember(true);initial();
+   leaveBase();initial();
    const m=missions[id];
-   mission=tracker(m,objects.length);
+   if(m.target){focus.set(-1.6,.6,-3.9);az=.1;elev=.86;zoom=11}
+   setPause(false);toast(m.title+' · '+m.hint);
+   resumeMission(tracker(m));
+ }
+ function resumeMission(state){
+   mission=state;
+   const m=mission.mission;
    ring.visible=!!m.target;
    if(m.target){
      ring.position.set(m.target.x,.05,m.target.z);ring.scale.setScalar(m.target.r);
-     focus.set(-1.6,.6,-3.9);az=.1;elev=.86;zoom=11;
    }
-   setPause(false);toast(m.title+' · '+m.hint);
-   m.start?.({mind,objects},m);
+   mission.bind(mind,objects,links);missionHint();
+ }
+ function missionHint(){
+   const bar=$('missionStatus'),m=mission.mission;
+   const text=mission.progress+'  ·  ★ '+m.time+' с  ·  ★ до '+m.parts+' новых деталей';
+   if(bar.textContent!==text)bar.textContent=text;
+   bar.hidden=false;
  }
  function missionStep(){
-   const win=mission?.step(dt,{objects,links});
+   if(!mission)return;
+   const win=mission.step(dt,{objects,links,world,drag:drag?.obj});
+   missionHint();
    if(!win)return;
-   const {title}=mission.mission;
-   mission=null;ring.visible=false;
+   const {title}=mission.mission,id=Object.keys(missions).find(k=>missions[k]===mission.mission);
+   mission=null;ring.visible=false;$('missionStatus').hidden=true;mind.assist(false);
    showModal('Миссия пройдена','<b>'+title+'</b><p>'+
      '★'.repeat(win.stars)+'☆'.repeat(3-win.stars)+'</p><p>Время: '+win.time+
-     ' с. Новых деталей: '+win.used+'.</p>');
+     ' с. Новых деталей: '+win.used+'.</p>'+btn('retry','Повторить миссию','restart','wide primary')+
+      (returnScene?btn('wonBase','На базу','home','wide'):''));
+   click('retry',()=>startMission(id));if(returnScene)click('wonBase',returnBase);
+ }
+ // Only persist plans accepted by the very same loader. Never overwrite a good
+ // save when a transient physical state cannot be represented by the file.
+ function sceneJSON(){
+   const data=snapshot();
+   if(!valid(data))return null;
+   const json=JSON.stringify(data);
+   return new Blob([json]).size<=500000&&valid(JSON.parse(json))?json:null;
+ }
+ // Old printers could finish at 232 parts. Offer to put unlinked surplus
+ // products back on a free printer, without editing the original file.
+ function recoverOverflow(data){
+   if(!Array.isArray(data?.parts)||data.parts.length<=cap.parts||data.parts.length>cap.parts*2)return null;
+   const slim={...data,parts:data.parts.slice(0,cap.parts)};
+   if(!valid(slim))return null;
+   const printers=slim.parts.filter(o=>o.type==='printer'&&!o.job);
+   for(const item of data.parts.slice(cap.parts)){
+     if(!printers.length||!printable.includes(item?.type)||item.fixed||item.paint||item.fragment||
+        item.mass!==parts[item.type][2]||!Array.isArray(item.pos)||item.pos.length!==3||!item.pos.every(Number.isFinite))return null;
+     const near=printers.sort((a,b)=>V3(...a.pos).distanceTo(V3(...item.pos))-V3(...b.pos).distanceTo(V3(...item.pos))).shift();
+     near.job={owner:'player',type:item.type,t:1};
+   }
+   return valid(slim)?slim:null;
  }
  function saveUI(){
-   showModal('Сцена ангара','Сохраняются детали, их положение, соединения и настройки мира. При загрузке движение начнётся с нулевой скорости, робот восстановит позу.'+
+   const repeat=mission?Object.keys(missions).find(k=>missions[k]===mission.mission):
+     routeTrial?'routeTrial':hearingTrial?'hearingTrial':guardTrial?'guardTrial':atSprings?'springTrial':atBeam?'gripTrial':atFloor?'floorTrial':null;
+   showModal('Сцена ангара',(returnScene?btn('backBase','Вернуться на базу К-01','home','wide primary')+'<hr>':'')+
+    '<b>Чертёж сцены</b><p>Детали, соединения, настройки, поза и печать сохранятся. Скорости сбросятся, кроме полёта ракеты. Задание К‑01 и счёт миссии не переносятся.</p>'+
+     (repeat?btn('repeatTrial',mission?'Повторить миссию':'Повторить опыт','restart','wide'):'')+
     btn('save','Сохранить в браузере','save','wide primary')+btn('load','Загрузить из браузера','restart','wide')+'<hr>'+
     btn('export','Скачать файл сцены','file','wide')+btn('import','Открыть файл сцены','plus','wide')+
     '<hr><b>Опыты</b> · Ctrl + Z вернёт текущую сцену'+btn('guardTrial','Летящий груз','box','wide')+
@@ -1223,9 +1505,11 @@ async function start(){
      btn('hearingTrial','Шум за стеной','robot','wide')+
      '<hr><b>Миссии</b>'+Object.entries(missions).map(([id,m])=>
        btn('mission-'+id,m.title,'focus','wide')).join(''));
+   if($('backBase'))click('backBase',returnBase);
+   if(repeat)click('repeatTrial',()=>$(mission?'mission-'+repeat:repeat).click());
    for(const id of Object.keys(missions))click('mission-'+id,()=>startMission(id));
    for(const id of ['gripTrial','floorTrial','springTrial','guardTrial','routeTrial','hearingTrial'])click(id,()=>{
-     modal.close();remember(true);initial(id);
+     leaveBase();initial(id);
      if(hearingTrial){
        setPause(false);toast('Груз падает за спиной К-01. Проследи за его взглядом и маршрутом.');return;
      }
@@ -1242,11 +1526,28 @@ async function start(){
      toast(atFloor?'Выбери направление и нажми «Толкнуть»':'Выбери ¼× и нажми «Толкнуть»');
    });
    function load(json){
-     try{const data=JSON.parse(json);if(!valid(data))throw Error();remember(true);restore(data);home();modal.close();toast('Сцена загружена')}
+     try{
+       const data=JSON.parse(json);
+        if(!valid(data)){
+          const recovered=recoverOverflow(data);
+          if(!recovered)throw Error();
+          modal.close();
+          showModal('Переполненная сцена','<p>В файле больше 232 деталей. Можно открыть копию и вернуть лишние изделия в очередь принтера. Они будут изготовлены заново со стандартными параметрами, когда освободится место. Исходный файл сохранится.</p>'+btn('rescuePrint','Открыть копию','file','wide primary'));
+          click('rescuePrint',()=>load(JSON.stringify(recovered)));
+          return;
+        }
+       remember(true);
+       const back=returnScene||(!data.town?.list?.length?keepBase():null);
+       restore(data,back);home();modal.close();toast('Сцена загружена');
+     }
      catch{modal.close();toast('Не удалось прочитать сцену KINETICA')}
    }
    click('save',()=>{
-     modal.close();try{localStorage.setItem('kinetica_v1',JSON.stringify(snapshot()));toast('Сцена сохранена в браузере')}
+     modal.close();try{
+        const json=sceneJSON();
+        if(!json)return toast('Сцену пока нельзя сохранить · предыдущая копия оставлена');
+        localStorage.setItem('kinetica_v1',json);toast('Сцена сохранена в браузере')
+      }
      catch{toast('Хранилище недоступно. Скачай файл сцены')}
    });
    click('load',()=>{
@@ -1254,7 +1555,9 @@ async function start(){
      catch{modal.close();toast('Хранилище недоступно')}
    });
    click('export',()=>{
-     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(snapshot())],{type:'application/json'}));
+     const json=sceneJSON();
+      if(!json){modal.close();return toast('Файл не создан · проверь размеры сцены и соединения')}
+      const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
      a.download='KINETICA-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);modal.close();
    });
    click('import',()=>$('upload').click());
@@ -1265,9 +1568,64 @@ async function start(){
    };
  }
 
+ // База живёт между запусками: сцена сама сохраняется, пока робот строит, и возвращается при следующем открытии.
+ const HOME='kinetica_base_v1';let kept=0,lastBase=null,saveWarning=false;
+ // Снимок хранится отдельно от опыта и истории его правок, даже без доступа к хранилищу.
+ function setReturn(scene){
+   returnScene=scene;
+   $('returnHome').hidden=!scene;
+ }
+ function leaveBase(){
+   modal.close();remember(true);
+   if(!returnScene)setReturn(keepBase());
+ }
+ function keepBase(afterUndo=false){
+   if(returnScene||mission||atBeam||atFloor||atSprings||guardTrial||routeTrial||hearingTrial)return null;
+   if(!mind.dream.town.length){
+     if(afterUndo===true){
+       lastBase=null;
+       try{storage?.removeItem(HOME)}catch{toast('Не удалось обновить автосохранение')}
+     }
+     return null;
+   }
+   const plan=snapshot();
+   if(!valid(plan)){
+     if(!saveWarning)toast('База не записана · оставлена предыдущая копия');
+     saveWarning=true;return lastBase;
+   }
+   lastBase=JSON.stringify(plan);
+   try{storage.setItem(HOME,lastBase);saveWarning=false}
+   catch{
+     if(!saveWarning)toast('База хранится только до закрытия страницы · скачай файл сцены');
+     saveWarning=true;
+   }
+   return lastBase;
+ }
+ function returnBase(){
+   if(!returnScene)return;
+   const plan=JSON.parse(returnScene);
+   modal.close();remember(true);
+   restore(plan);home();setPause(false);
+   toast('База К-01 на месте · день '+(tech.clock.day+1));
+ }
+ window.addEventListener('pagehide',keepBase);
  catalogUI();
  initial();
- click('pause',()=>setPause(!paused));click('restart',()=>{remember(true);initial();setPause(false);toast('Стенд готов · Ctrl + Z вернёт постройку')});
+ try{
+   const saved=storage?.getItem(HOME);
+   if(saved){
+     restore(JSON.parse(saved));lastBase=saved;home();
+     toast('База К-01 на месте · день '+(tech.clock.day+1));
+   }
+ }catch{toast('Не удалось открыть автосохранение базы')}
+ click('returnHome',returnBase);
+ click('pause',()=>setPause(!paused));
+ click('restart',()=>{
+   remember(true);initial();
+   if(!returnScene){lastBase=null;try{storage?.removeItem(HOME)}catch{}}
+   setPause(false);
+   toast(returnScene?'Чистый ангар · база доступна по кнопке «На базу»':'Чистый ангар · Ctrl + Z вернёт всё как было');
+ });
  click('advance',advanceOne);
  click('options',settingsUI);click('help',helpUI);click('saves',saveUI);
  $('speeds').onclick=e=>{
@@ -1280,6 +1638,8 @@ async function start(){
    voice.unlock();
    if(e.target.closest('button'))sound('latch',.19,1.75);
  },true);
+ let tabFocus=false;
+ window.addEventListener('pointerdown',()=>{tabFocus=false},true);
  window.addEventListener('keydown',e=>{
    voice.unlock();
    if(modal.open||e.target.tagName==='SELECT')return;
@@ -1288,27 +1648,41 @@ async function start(){
      if(code==='KeyZ'){e.preventDefault();undo()}return;
    }
    if(e.altKey)return;
-   if(['Space','Tab'].includes(code))e.preventDefault();
+   if(code==='Tab'){tabFocus=true;return}
+    if(keyPlacement(e))return;
+    if(code==='KeyK'&&!driver){
+      e.preventDefault();tabFocus=true;
+      $('rack').querySelector('.page:not([hidden]) .slot')?.focus({preventScroll:true});return;
+    }
+   if(code==='Space'&&tabFocus&&e.target.closest?.('button,input'))return;
+   if(e.target.matches?.('input[type=range]')&&['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','PageUp','PageDown'].includes(code))return;
+   if(code==='Space')e.preventDefault();
    keyset.add(code);
    if(e.repeat)return;
    if(code==='Space')return setPause(!paused);
    if(code==='Period')return advanceOne();
    if(code==='KeyH')return helpUI();
    if(code==='KeyI')return aiUI.open();
-   if(code==='Escape'){if(driver)drive(false);else switchTool('cursor');return}
+   if(code==='Escape'){
+      const slot=placing?.keys&&placing.slot;
+      if(driver)drive(false);else switchTool('cursor');
+      if(slot){tabFocus=true;slot.focus({preventScroll:true})}
+      else if(tabFocus&&e.target.closest?.('button,input')){tabFocus=false;view.focus({preventScroll:true})}
+      return;
+    }
    if(code==='KeyV')return drive(!driver,false,findDrive(selected));
    if(code==='KeyC')return drive(true,!first,findDrive(selected));
    if(driver){
      if(!car&&(code==='ShiftLeft'||code==='ShiftRight'))robot.jump(direction());
      return;
    }
-   if(code==='Digit8')return addRover();
-   if(/^Digit[1-7]$/.test(code))return startPlace(catalog[Number(code.slice(-1))-1]);
+   if(code==='Digit9')return showRack({basics:'gadgets',gadgets:'techs',techs:'basics'}[page]);
+   if(code==='Digit8'&&page==='basics')return addRover();
+   if(/^Digit[1-8]$/.test(code))return startPlace(({basics,gadgets,techs}[page])[Number(code.slice(-1))-1],undefined,tabFocus);
    if(['KeyX','KeyY','KeyZ'].includes(code)){
      let k=code.slice(-1).toLowerCase();axis=turnAxis=k;guidance();toast('Ось '+k.toUpperCase());return;
    }
    if(code==='KeyR'){
-     if(!placing)remember();
      rotateBy(selected,toAngle(e.shiftKey?15:90));return
    }
    if(code==='KeyG')choose('grid');
@@ -1320,11 +1694,13 @@ async function start(){
    if(code==='KeyF')aim();
    if(code==='Delete')erase(selected);
    if(code==='Home')home();
-   if(code==='Tab')$('rack').firstElementChild.focus();
  });
  window.addEventListener('keyup',e=>keyset.delete(e.code));
  window.addEventListener('blur',()=>{drag=null;keyset.clear()});
  window.addEventListener('resize',resize);
+ const layout=new ResizeObserver(fitInspectors);
+ for(const id of ['rack','hud','inspect','diagnostics'])if($(id))layout.observe($(id));
+ fitInspectors();
  let last=performance.now(),accumulator=0,frames=0,stamp=last,statsTime=last,hasInterval=false;
  function render(now){
    let elapsed=Math.max(0,Math.min(.1,(now-last)/1000));last=now;
@@ -1343,17 +1719,22 @@ async function start(){
      $('fps').textContent=Math.round(1000*frames/(now-stamp))+' FPS';frames=0;stamp=now;
    }
    if(now-statsTime>80){telemetry();statsTime=now}
+   if(mind.settings.on&&!driver){
+     headLabel.copy(robot.root.position);headLabel.y+=1.45;
+     showThoughts(mind.report().thoughts,headLabel.project(camera));
+   }else showThoughts([],null);
+   if(now-kept>15000){kept=now;keepBase()}
    requestAnimationFrame(render);
  }
  cameraStep(0);renderer.render(scene,camera);
  $('boot').hidden=true;
- if(location.search.includes('check=1'))window.lab={
-   ready:true,
+ if(location.search.includes('check=1'))window.lab={mind,tech,spawn:(t,x,y,z,a=0,o)=>spawn(t,V3(x,y,z),yawQ(a),o),place:startPlace,objects,links,world,selected:()=>selected,snapshot,restore:d=>{restore(d);home()},keep:()=>keepBase(),
+   ready:true,order:(a,i)=>mind.order(a,objects[i]),look:(x,y,z,r,a,e)=>{followMind=false;focus.set(x,y,z);zoom=r;az=a;elev=e},feel:e=>mind.mood.feel(e),shove:f=>{roller.force=f;push()},hurl:(x,y,z,vx,vy,vz)=>{const o=spawn('beam',V3(x,y,z));o.body.setLinvel(V3(vx,vy,vz),true)},
    project:(x,y,z)=>{let p=V3(x,y,z).project(camera);return [(p.x+1)*innerWidth/2,(1-p.y)*innerHeight/2]},
    camera:()=>({az,elev,zoom,touches:fingers.size,drag:drag?.kind}),
    report:()=>({fps:$('fps').textContent,draws:renderer.info.render.calls,tris:renderer.info.render.triangles,
      fallen:robot.fallen,balance:{...robot.balance},joints:world.impulseJoints.len(),mind:mind.report(),lab:lab.report(),audio:voice.report(),
-     state:robot.state,feet:robot.feet().toArray(),powered:robot.powered,bodies:robot.bodies.length,driver,first,paused,rate,tool,tilt:tilt(deck),selected:name(selected),...snapshot(),
+     mission:mission?.report,state:robot.state,feet:robot.feet().toArray(),powered:robot.powered,bodies:robot.bodies.length,driver,first,paused,rate,tool,tilt:tilt(deck),selected:name(selected),...snapshot(),
      velocities:objects.map(o=>v(o.body.angvel()).toArray())})
  };
  requestAnimationFrame(render);

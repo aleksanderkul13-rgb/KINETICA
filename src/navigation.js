@@ -17,9 +17,11 @@ const steps=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
 
 // Rasterise a horizontal projection of each rotated box with walking clearance.
 // A low step is traversable. The circular stand is an exit when already on it.
-export function survey(objects,origin){
+export function survey(objects,origin,pad=.68){
   const solid=new Uint8Array(count),matrix=new Matrix4(),bounds=[];
-  const onDeck=origin.y>1.62&&Math.hypot(origin.x,origin.z)<3.45;
+  // На стенде ли робот. Под его весом край опускается, поэтому высоту меряет от самой плиты, а не от пола.
+  const plate=objects.find(o=>o.type==='deck'),over=plate&&new V().subVectors(origin,plate.body.translation()).applyQuaternion(q(plate.body.rotation()).invert());
+  const onDeck=origin.y>1.62&&Math.hypot(origin.x,origin.z)<3.45||!!over&&over.y>.6&&Math.hypot(over.x,over.z)<3.02;
   const heights=new Float32Array(count);
   const stairs=objects.some(o=>o.fixed&&o.data?.step===true);
   for(const o of objects){
@@ -45,7 +47,7 @@ export function survey(objects,origin){
     const angle=Math.atan2(m[axis*4+2],m[axis*4]),c=Math.cos(angle),u=Math.sin(angle);
     const w=extent(c*m[0]+u*m[2],c*m[4]+u*m[6],c*m[8]+u*m[10]);
     const d=extent(c*m[2]-u*m[0],c*m[6]-u*m[4],c*m[10]-u*m[8]);
-    const pad=.68,r=deck?3.5:Math.hypot(w,d)+pad;
+    const r=deck?3.5:Math.hypot(w,d)+pad;
     const lo=x=>Math.max(0,half+Math.ceil((x-r)/cell));
     const hi=x=>Math.min(N-1,half+Math.floor((x+r)/cell));
     for(let j=lo(p.z);j<=hi(p.z);j++)for(let i=lo(p.x);i<=hi(p.x);i++){
@@ -53,7 +55,7 @@ export function survey(objects,origin){
       const a=Math.max(0,Math.abs(c*x+u*z)-w),b=Math.max(0,Math.abs(c*z-u*x)-d);
       // Рядом с роботом запас меньше, иначе он запирает сам себя.
       const near=Math.hypot((i-half)*cell-origin.x,(j-half)*cell-origin.z)<.95;
-      const edge=near?.4:pad,round=near?3.1:r;
+      const edge=near?Math.min(.4,pad):pad,round=near?3.1:r;
       if(deck?x*x+z*z<round*round:a*a+b*b<edge*edge)solid[j*N+i]=1;
     }
   }
@@ -100,6 +102,16 @@ export function survey(objects,origin){
       }
     }
   }
+  // Какая доля свободного пола доступна пешком. Мало - значит, робот заперт.
+  function share(){
+    if(!parent)flood();
+    let free=0,reached=0;
+    for(let i=0;i<count;i++){
+      if(solid[i]||!inside(xOf(i),zOf(i)))continue;
+      free++;if(parent[i]>=0)reached++;
+    }
+    return reached/Math.max(1,free);
+  }
   function route(goal,radius,target,partner){
     if(!parent)flood();
     let best=-1,score=Infinity;
@@ -131,5 +143,5 @@ export function survey(objects,origin){
     }
     return {points,length};
   }
-  return {route,clear,sight,height:p=>heights[index(p.x,p.z)]};
+  return {route,clear,sight,share,height:p=>heights[index(p.x,p.z)]};
 }

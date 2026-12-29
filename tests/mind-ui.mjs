@@ -34,7 +34,7 @@ export default async function mindUI(page){
     await until(()=>window.lab.report().parts.at(-1).paint==='ocean');
     await shot('painted');
     await press('restart');
-    await press('smart');
+    await press('smart');await page.evaluate(()=>window.lab.mind.configure({goal:false,invent:false})); // здесь проверяются поручения, а не база
     await page.click('[data-rate="2"]');
     await until(()=>window.lab.report().mind.scans>0);
     await shot('scan');
@@ -48,7 +48,11 @@ export default async function mindUI(page){
     await shot('tower');
     assert((await read()).links.some(l=>l.kind==='weld'));
     await press('restart');
-    await press('brain');await press('axle');
+    await press('brain');
+    // Проверяем запрос деталей у игрока. При автосоздании робот сразу изготовит их сам.
+    if(await page.getAttribute('#fabricate','aria-checked')==='true')await press('fabricate');
+    assert.equal(await page.getAttribute('#fabricate','aria-checked'),'false');
+    await press('axle');
     await until(()=>window.lab.report().mind.request==='axle');
     await shot('request');
     await place(6,705,424);
@@ -58,12 +62,46 @@ export default async function mindUI(page){
     await press('restart');
     await press('brain');await press('stabilizerJob');
     await page.waitForSelector('[data-item="panel"].wanted',{timeout:3000});
-    await place(3,768,423);
-    await place(7,536,414);
-    await until(()=>window.lab.report().links.some(l=>l.kind==='weld'&&l.a===7&&l.b===8));
+    // Сохраняем именно выданные детали, независимо от порядка их создания и сварки.
+    await page.evaluate(()=>{window.gyroProbe={initial:new Set(lab.objects),start:lab.world.tick,events:[]}});
+    for(const [type,button,x,y] of [['panel',3,768,423],['gyro',7,536,414]]){
+      await place(button,x,y);
+      assert(await page.evaluate(type=>{
+        const p=window.gyroProbe,o=lab.selected();
+        if(o?.type!==type||p.initial.has(o))return false;
+        p[type]=o;return true;
+      },type),'Не удалось поставить '+type);
+    }
+    try{
+      await page.waitForFunction(()=>{
+        const p=window.gyroProbe,{panel,gyro}=p,t=(lab.world.tick-p.start)/60;
+        const {action,status,reason,request,blocked}=lab.mind.report();
+        const contact=!!panel.collider.contactCollider(gyro.collider,.03);
+        const joined=lab.links.some(l=>l.kind==='weld'&&
+          (l.a===panel&&l.b===gyro||l.b===panel&&l.a===gyro));
+        const key=JSON.stringify({action,status,reason,request,blocked,contact,joined});
+        if(key!==p.last){p.events.push([+t.toFixed(2),JSON.parse(key)]);p.last=key}
+        if(t>36)throw Error('Не удалось проверить платформу за 36 игровых секунд');
+        if(!joined)return false;
+        if(!p.kick){
+          panel.body.applyTorqueImpulse({x:12,y:0,z:0},true);
+          p.kick=lab.world.tick;return false;
+        }
+        const {x,z}=panel.body.rotation(),w=panel.body.angvel();
+        p.tilt=Math.acos(Math.max(-1,1-2*(x*x+z*z)))*180/Math.PI;
+        p.speed=Math.hypot(w.x,w.z);
+        return lab.world.tick-p.kick>=90&&gyro.active&&p.tilt<8&&p.speed<.5;
+      },null,{timeout:35000});
+    }finally{
+      console.log('Гироплатформа',await page.evaluate(()=>{
+        const {events,tilt,speed}=window.gyroProbe;delete window.gyroProbe;
+        return JSON.stringify({events,tilt,speed});
+      }));
+    }
     await shot('stabilized');
+    await page.keyboard.press('i');await press('fabricate');await press('close');
     await press('restart');
-    await press('smart');
+    await press('smart');await page.evaluate(()=>window.lab.mind.configure({goal:false,invent:false})); // здесь проверяются поручения, а не база
     await place(1,733,415);
     await until(()=>window.lab.report().mind.scans>0);
     await press('paintPart');await page.click('[data-hue="red"]');

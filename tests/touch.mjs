@@ -1,6 +1,6 @@
 import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
-const browser=await chromium.launch({channel:'msedge',headless:true});
+const browser=await chromium.launch({channel:process.env.BROWSER||'chrome',headless:true});
 try{
   const p=await browser.newPage({hasTouch:true,viewport:{width:1366,height:768}});
   const errors=[];
@@ -27,4 +27,4 @@ try{
   await send('touchCancel');
   assert.equal((await read()).touches,0);
   assert.deepEqual(errors,[]);
-}finally{await browser.close()}
+}finally{setTimeout(()=>process.exit(process.exitCode||0),1500);await browser.close()}

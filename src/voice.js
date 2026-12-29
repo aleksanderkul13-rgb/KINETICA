@@ -1,8 +1,7 @@
-import {lines} from './soundList.js';
+import {speechEvent} from './speech.js';
 
 // Injected by build.mjs. Only audio bytes travel with the game.
 const clips=__KINETICA_AUDIO__;
-const spoken=new Map(Object.entries(lines).map(([id,line])=>[line,'speech-'+id]));
 const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 const cooldown={step:.13,impact:.16,crack:.35,latch:.07,scan:.65,spring:.35,weld:.32,repair:1};
 const intensity={step:.36,impact:.53,latch:.29,scan:.19,weld:.28,cutter:.27,pulse:.59,magnet:.26,
@@ -11,6 +10,7 @@ const intensity={step:.36,impact:.53,latch:.29,scan:.19,weld:.28,cutter:.27,puls
 export function createAudio(camera){
   const decoded=new Map(),plays={},last=new Map();
   let ctx,fx,speech,drive,motorFilter,speaker,pending,generation=0,scene=0,muted=false;
+  let current=null;
   let fxVolume=.8,voiceVolume=.82,loopSpeed=0;
   let steps=0,broken=0,plates=0,power=true,landing=0;
   const levels=()=>{
@@ -79,18 +79,34 @@ export function createAudio(camera){
     const old=speaker;speaker=null;old.stop();levels();
   }
   function stop(){
-    generation++;pending=null;finishVoice();
+    generation++;pending=current=null;finishVoice();
   }
-  async function speak(text){
+  function nextVoice(){
+    current=null;
+    const next=pending;pending=null;
+    if(next&&ctx.currentTime<next.until)speak(next.text,next.event);
+  }
+  async function speak(text,event=speechEvent(text)){
     if(!ctx||muted||!voiceVolume)return;
-    const id=spoken.get(text)||[...spoken].find(([line])=>text.startsWith(line+' '))?.[1];
-    if(!id)return;
-    if(speaker){
-      if(['speech-guard','speech-fall','speech-dodge'].includes(id))stop();
-      else{pending={text,until:ctx.currentTime+2.3};return}
+    const {clip:id,priority}=event,now=ctx.currentTime;
+    // Reserve the channel during decoding as well as playback. An older
+    // comment must not start after a collision warning has already arrived.
+    if(!id){if(priority===4&&current?.priority<4)stop();return}
+    if(now-(last.get(id)??-Infinity)<(priority===4?2:priority===3?3:12))return;
+    if(current){
+      if(current.id===id)return;
+      if(priority>current.priority)stop();
+      else{
+        if(current.priority<4&&priority>=2&&(!pending||priority>=pending.event.priority))
+          pending={text,event,until:now+2.3};
+        return;
+      }
     }
+    current={id,priority};
     const token=++generation,clip=await load(id);
-    if(!clip||muted||token!==generation)return;
+    if(token!==generation)return;
+    if(!clip||muted||!voiceVolume||ctx.currentTime-now>1.3){nextVoice();return}
+    last.set(id,ctx.currentTime);
     const src=speaker=start(id,clip,.965),gain=ctx.createGain(),filter=ctx.createBiquadFilter();
     const carrier=ctx.createOscillator(),depth=ctx.createGain(),echo=ctx.createDelay(),mix=ctx.createGain();
     filter.type='highpass';filter.frequency.value=160;
@@ -103,8 +119,7 @@ export function createAudio(camera){
       carrier.stop();
       if(src!==speaker)return;
       speaker=null;levels();
-      const next=pending;pending=null;
-      if(next&&ctx.currentTime<next.until)speak(next.text);
+      nextVoice();
     };
     levels();carrier.start();src.start();
   }
@@ -164,6 +179,6 @@ export function createAudio(camera){
     set muted(value){muted=value;if(value){stop();rpm(0)}levels()},
     get muted(){return muted},
     get effects(){return Math.round(fxVolume*100)},set effects(value){fxVolume=value/100;levels()},
-    get speech(){return Math.round(voiceVolume*100)},set speech(value){voiceVolume=value/100;levels()},
-    report:()=>({plays:{...plays},speed:loopSpeed,muted,loaded:decoded.size})};
+    get speech(){return Math.round(voiceVolume*100)},set speech(value){voiceVolume=value/100;if(!voiceVolume)stop();levels()},
+    report:()=>({plays:{...plays},speed:loopSpeed,muted,loaded:decoded.size,speaking:current?.id})};
 }

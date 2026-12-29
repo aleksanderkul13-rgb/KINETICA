@@ -185,10 +185,22 @@ function lightHangar(scene) {
   key.shadow.bias = -0.00022;
   key.shadow.radius = 2;
   scene.add(hemi, rim, key);
+  // Ночью свет из окон гаснет до сумерек, видно всё равно остаётся.
+  const day = { hemi: new T.Color(0xe4f3ff), key: new T.Color(0xfff4e3), sky: new T.Color(0x7794ad), fog: new T.Color(0x7994ae) };
+  const dark = { hemi: new T.Color(0x7f9ce0), key: new T.Color(0x9db8ff), sky: new T.Color(0x141f33), fog: new T.Color(0x1c2a42) };
+  let shown = 1;
+  return (light, sun) => {
+    if (Math.abs(light - shown) < .002) return;
+    shown = light;
+    hemi.intensity = .56 + .26 * light; rim.intensity = .32 + .7 * light; key.intensity = .42 + 2.08 * light;
+    hemi.color.lerpColors(dark.hemi, day.hemi, light); key.color.lerpColors(dark.key, day.key, light);
+    scene.background.lerpColors(dark.sky, day.sky, light); scene.fog.color.lerpColors(dark.fog, day.fog, light);
+    scene.environmentIntensity = .24 + .24 * light;
+  };
 }
 
 export function createHangar(scene) {
-  lightHangar(scene);
+  const dusk = lightHangar(scene);
   const floor = new T.Mesh(
     new T.PlaneGeometry(28, 28),
     new T.MeshStandardMaterial({ map: paint(2048, 2048, floorMap), color:0xb1b5b9, roughness: 0.69, metalness: 0.15 })
@@ -329,5 +341,5 @@ export function createHangar(scene) {
     room.add(mesh);
   }
   scene.add(room);
-  return { floor };
+  return { floor, dusk };
 }

@@ -90,7 +90,7 @@ export function createHands({world,legs,chest,head,external,groundRay,balance,ca
     a.fore.body.applyImpulseAtPoint(impulse.negate(),goal,true);
   }
 
-  function update(dt,travel,{powered=true,stage='fall',effort=0,unload=0,leading=0,lateral=0,back=0,post=0,free=false,open=false}={}){
+  function update(dt,travel,{powered=true,stage='fall',effort=0,unload=0,leading=0,lateral=0,back=0,post=0,free=false,open=false,drop=false,rush=0}={}){
     const rising=stage==='rise',approach=stage==='stumble';
     balance.grips=balance.hands=balance.press=0;
     let reaching=false,bracing=false;
@@ -137,16 +137,28 @@ export function createHands({world,legs,chest,head,external,groundRay,balance,ca
       // Predict when this shoulder will enter arm's reach of the surface.
       // The trailing arm can guard the temple longer in a sideways fall.
       const outward=new V(a.s,0,0).applyQuaternion(chest.ori).setY(0);
-      const horizon=.137+.041*outward.dot(travel)+.034*back+.046*Math.min(0,lateral*a.s);
+      const horizon=(drop?.22:.137)+.041*outward.dot(travel)+.034*back+.046*Math.min(0,lateral*a.s);
       const closing=Math.max(0,-a.upper.velocity.y);
       if(!rising&&!a.contact&&h>.73+horizon*(closing-.5*world.gravity.y*horizon)){
         a.guarding=true;
         continue;
       }
       if(rising&&(unload>(leading?a.s===leading?.28:.82:.5)||h>1.02))continue;
-      const span=rising?.16:clamp(.17+h*.35,.22,.59)*(1-.55*back);
+      const span=rising?.16:clamp(.17+h*.35,.22,.59)*(1-.55*back)*(drop?.6:1);
       const aim=origin.clone().addScaledVector(outward,.14+.14*back).addScaledVector(travel,span);
       aim.y=origin.y-clamp(h-.032,.22,.77);
+      if(drop&&!a.contact){
+        // A ray under the shoulder can still hit the deck after the palm
+        // has passed the edge. Keep the elbow bent until a real post is near.
+        const surface=groundRay(aim.clone().setY(origin.y),3.7);
+        if(!surface||surface.timeOfImpact>h+.28){a.guarding=true;continue}
+        if(rush){
+          const near=clamp(head.velocity.y/-4,0,1)*clamp((origin.y+.42-head.point.y)/.35,0,1);
+          const shield=head.point.clone().addScaledVector(outward,.18);
+          shield.y=Math.max(shield.y-.45,origin.y-.76);
+          aim.lerp(shield,near*.83*rush);
+        }
+      }
       if(a.contact?.n.y>.48){
         const behind=a.contact.point.clone().sub(origin).dot(travel)<-.16;
         aim.lerp(a.contact.point,behind?.16:.84);

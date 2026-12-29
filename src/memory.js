@@ -8,6 +8,8 @@ export function createMemory(storage){
     }
   }catch{}
   return {
+    snapshot(){return {...data}},
+    restore(rows){for(const k of Object.keys(data))delete data[k];Object.assign(data,rows)},
     note(what,ok){ // ok: получилось или нет
       const row=data[what]??={yes:0,no:0};
       row[ok?'yes':'no']++;

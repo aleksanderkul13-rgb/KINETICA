@@ -1,6 +1,6 @@
 import {chromium} from 'playwright-core';
 import {existsSync, mkdirSync} from 'node:fs';
-const browser=await chromium.launch({channel:'msedge',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-networking']});
+const browser=await chromium.launch({channel:process.env.BROWSER||'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-networking']});
 try {
  const page=await browser.newPage({viewport:{width:1536,height:864}});
  const errors=[];
@@ -67,4 +67,4 @@ try {
    if(await page.evaluate(()=>performance.getEntriesByType('resource').some(entry=>/^https?:/.test(entry.name))))throw Error('Network requested');
    if(errors.length)throw Error(errors.join('\n'));
  }
-} finally {await browser.close()}
+} finally{setTimeout(()=>process.exit(process.exitCode||0),1500);await browser.close()}

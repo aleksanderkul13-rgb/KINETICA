@@ -1,9 +1,12 @@
 // Замеры ума К-01 без графики. Запуск: node tests/bench.mjs build|carry|deck|wheel [номер части]
 import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
-import {V,Q,q,v,dt,parts,createWorld,addBody,bearing,applyGyro,makeLink,removeLink,
-  rebuildSuspension,driveBearing,defaultSettings} from '../src/physics.js';
+import {availableParts,V,Q,q,v,dt,parts,tilt,shaftSpeed,createWorld,addBody,bearing,applyGyro,makeLink,removeLink,
+  holdDeck,safeguard,rebuildSuspension,driveBearing,defaultSettings} from '../src/physics.js';
 import {customModel} from '../src/sketch.js';
+import {stepDevices,startsOn} from '../src/devices.js';
+import {createWelder} from '../src/rigid.js';
+import {createTech} from '../src/tech.js';
 import {createRobot} from '../src/robot.js';
 import {createMind} from '../src/intellect.js';
 import {createLab} from '../src/invention.js';
@@ -19,29 +22,30 @@ function random(seed){ // повторяемая случайность
 }
 const turned=a=>new Q().setFromAxisAngle(new V(0,1,0),a);
 
-export function createSim({seed,worth,stand=true,at=new V(0,.925,0)}){
+export function createSim({seed,worth,stand=true,think=()=>0,storage,at=new V(0,.925,0)}){
   const rand=random(seed);Math.random=rand;
   const world=createWorld(),scene=new T.Scene(),objects=[],links=[],settings=defaultSettings();
   const robot=createRobot({world,scene,position:at});
-  let mind,builds=0,falls=0,wasFallen=false,time=0,archive='[]';
+  let mind,connections=0,falls=0,wasFallen=false,time=0,archive='[]';
   const attached=o=>links.filter(l=>l.a===o||l.b===o);
-  const detach=l=>{removeLink(world,l);links.splice(links.indexOf(l),1)};
+  const welder=createWelder({world,objects,links});
+  const detach=l=>{removeLink(world,l);links.splice(links.indexOf(l),1);welder.touch();welder.refresh()};
   function spawn(type,p,rot=new Q(),o={}){
     const model=o.data?customModel(o.data):null;
     const body=addBody(world,type,p,rot,o.mass,o.fixed,model);
-    Object.assign(body,{size:model?.size,data:o.data,root:new T.Object3D(),paint:o.paint});
+    Object.assign(body,{size:model?.size,data:o.data,root:new T.Object3D(),paint:o.paint,active:o.active??startsOn[type]??true,rpm:o.rpm??(type==='conveyor'?60:45),charge:o.charge,gain:o.gain??100});
     if(o.fragment)body.fragment=true;
     objects.push(body);return body;
   }
-  const connect=(...args)=>{const l=makeLink(world,...args);links.push(l);return l};
+  const connect=(...args)=>{const l=makeLink(world,...args);links.push(l);welder.touch();welder.refresh();return l};
   function drop(o){
-    mind.forget(o);attached(o).forEach(detach);
+    mind.forget(o);tech.forget(o);attached(o).forEach(detach);
     objects.splice(objects.indexOf(o),1);world.removeRigidBody(o.body);
   }
   function split(o){ // то же, что split в game.js, но без графики
     const joints=attached(o);
     if(joints.length){joints.forEach(detach);return 'Снял крепления · '+joints.length+'.'}
-    if(objects.length>=152||o.mass<2||o.fragment)return 'Дальше резать нельзя.';
+    if(!availableParts(objects)||o.mass<2||o.fragment)return 'Дальше резать нельзя.';
     const [w,h,d]=o.size||parts[o.type][1],fit=(x,a,b)=>Math.max(a,Math.min(b,x));
     const x=fit(Math.floor(w*5),1,16)/20,y=fit(Math.floor(h*10),1,22)/20;
     const data={points:[[-x,-y],[x,-y],[x,y],[-x,y]],depth:Math.min(1,d)};
@@ -57,32 +61,43 @@ export function createSim({seed,worth,stand=true,at=new V(0,.925,0)}){
   const kit={fit(){},flash(){}},remember=()=>{};
   const lab=createLab({robot,objects,links,attached,kit,remember,drop,spawn,connect,view(){},
     conditions:()=>settings,storage:{getItem:()=>archive,setItem:(k,x)=>{archive=x}},random:rand});
-  mind=createMind({worth,spawn,drop,detach,robot,objects,links,attached,kit,lab,remember,split,gravity:()=>9.81,
-    paint:(o,color)=>{o.paint=color},connect:(...args)=>{builds++;connect(...args)},
+  const tech=createTech({world,objects,robot,attached,spawn});
+  mind=createMind({world,tech,worth,think,storage,spawn,drop,detach,robot,objects,links,attached,kit,lab,remember,split,gravity:()=>9.81,
+    paint:(o,color)=>{o.paint=color},connect:(...args)=>{
+      const l=connect(...args);connections++;l.order=mind.report().action;return l;
+    },
     ground:()=>new V(robot.body.translation().x,.025,robot.body.translation().z)});
-  let deck;
+  let deck,base;
   if(stand){
-    const base=spawn('base',new V(0,.36,0),new Q(),{fixed:true});
+    base=spawn('base',new V(0,.36,0),new Q(),{fixed:true});
     deck=spawn('deck',new V(0,.72,0));bearing(world,base,deck);
   }
-  return {world,robot,objects,links,mind,lab,spawn,drop,connect,rand,
-    get builds(){return builds},get falls(){return falls},get time(){return time},
-    step(grab=false){
+  return {tech,welder,detach,world,robot,objects,links,mind,lab,spawn,drop,connect,rand,
+    get connections(){return connections},get falls(){return falls},get time(){return time},
+    step(grab=false,manual=false){
+      welder.step();
       for(const l of links){
         if(l.bearingAxis)driveBearing(l);
         else if(l.end)rebuildSuspension(world,l,true);
       }
       if(deck)applyGyro(deck.body,settings);
-      const move=mind.step(dt,false,grab);
+      for(const o of objects)if(o.type==='gyro'&&o.active){ // как в game.js
+        const l=links.find(l=>l.kind==='weld'&&(l.a===o||l.b===o)),t=l?(l.a===o?l.b:l.a):o;
+        applyGyro(t.body,{stabilizer:true,x:true,z:true,gain:o.gain},Math.max(.002,Math.min(1,t.mass/180)));
+      }
+      mind.dream.flightSafety();stepDevices({world,objects,links,robot});tech.step();
+      const move=mind.step(dt,manual,grab);
       robot.step(dt,move,mind.yaw,mind.attention);
-      world.step();robot.sync();time+=dt;
+      world.step();{const [a,b]=objects;if(b?.type==='deck')holdDeck(a,b)}safeguard(objects);robot.sync();time+=dt;
       if(robot.fallen&&!wasFallen)falls++;
       wasFallen=robot.fallen;
     },
     free(){robot.dispose();world.free()}};
 }
 
-export function workshop(seed,worth){
+// Насколько глубоко детали зашли друг в друга.
+export function worst(list,links=[]){let m=0;for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){if(list[i].type==='base'||list[j].type==='base')continue;if(links.some(l=>l.a===list[i]&&l.b===list[j]||l.b===list[i]&&l.a===list[j])||list[i].body.whole&&list[i].body.whole===list[j].body.whole)continue;const c=list[i].collider.contactCollider(list[j].collider,0);if(c)m=Math.max(m,-c.distance)}return m}
+export function workshop(seed,worth,style='auto'){
   const s=createSim({seed,worth}),{spawn}=s,r=()=>(s.rand()-.5)*2.5;
       spawn('crate',new V(-4.3,.46,-1.7),turned(.15));
       spawn('crate',new V(-5.4,.46,-1.62),turned(-.04));
@@ -91,22 +106,68 @@ export function workshop(seed,worth){
       spawn('pillar',new V(4.66,.91,-3.95));
       spawn('motor',new V(3.4+r(),.75,3.6+r()));spawn('wheel',new V(5+r(),.8,1+r()));
       spawn('panel',new V(-3.5+r(),.4,5+r()));spawn('gyro',new V(-1+r(),.6,6+r()));
-      s.mind.configure({on:true});
+      s.mind.configure({on:true,style});
   return s;
+}
+
+// Считаем три исходные задачи в расстановке, отдельно от всех строек базы.
+// Один и тот же проект может несколько раз потерять крепление и вернуться в строй.
+export function assemblyStats(s){
+  const given=new Set(s.objects),done=new Set(),working=new Set(),history=new Map(),active=new Map();
+  let attempts=0,repeatWelds=0,repairs=0,last;
+  function recipe({a,b,kind}){
+    if(!given.has(a)||!given.has(b))return;
+    if(kind==='hinge'&&[a.type,b.type].sort().join()==='motor,wheel')return 'axle';
+    if(kind==='weld'&&[a.type,b.type].sort().join()==='gyro,panel')return 'stabilizer';
+    if(kind==='weld'&&a.type==='crate'&&b.type==='crate')return 'tower';
+  }
+  function loaded(l,kind){
+    const {a,b,drive}=l;
+    if(kind==='axle')return drive?.active&&Math.abs(shaftSpeed(l))>2*Math.PI/30;
+    if(kind==='tower')return Math.abs(a.body.translation().y-b.body.translation().y)>.76&&
+      Math.max(v(a.body.linvel()).length(),v(b.body.linvel()).length())<.35;
+    const [panel,gyro]=a.type==='panel'?[a,b]:[b,a];
+    return gyro.active&&gyro.gain>0&&tilt(panel)<8&&v(panel.body.angvel()).length()<.5;
+  }
+  function step(action){
+    if(action!==last&&['axle','stabilizer','tower'].includes(action))attempts++;
+    last=action;
+    for(const l of active.keys())if(!s.links.includes(l))active.delete(l);
+    for(const l of s.links){
+      let row=active.get(l);
+      if(!row){
+        const kind=recipe(l);if(!kind||l.order!==kind)continue;
+        const old=history.get(l.a)?.has(l.b);
+        if(old&&l.kind==='weld')repeatWelds++;
+        if(done.has(kind)&&![...active.values()].some(t=>t.kind===kind))repairs++;
+        for(const [a,b] of [[l.a,l.b],[l.b,l.a]]){
+          if(!history.has(a))history.set(a,new Set());
+          history.get(a).add(b);
+        }
+        active.set(l,row={kind,frames:0});done.add(kind);
+      }
+      if(working.has(row.kind))continue;
+      row.frames=loaded(l,row.kind)?row.frames+1:0;
+      if(row.frames>=36)working.add(row.kind);
+    }
+  }
+  return {step,report:()=>({builds:done.size,of:3,working:working.size,attempts,repeatWelds,repairs,connections:s.connections,
+    axles:+working.has('axle'),platforms:+working.has('stabilizer'),towers:+working.has('tower')})};
 }
 
 const tests={
   // 12 расстановок по 2 минуты. В каждой возможны 3 сборки.
   build(part){
     for(let k=0;k<3;k++){
-      const s=workshop(part*10+k);
-      let idle=0,longest=0;
+      const s=workshop(part*10+k,undefined,'forge'); // сборки по рецептам делает «Инженер»
+      const stats=assemblyStats(s);let idle=0,longest=0;
       for(let i=0;i<60*120;i++){
         s.step();
-        idle=s.mind.report().action||s.lab.active?0:idle+dt;
+        const {action}=s.mind.report();stats.step(action);
+        idle=action||s.lab.active?0:idle+dt;
         longest=Math.max(longest,idle);
       }
-      add({builds:s.builds,of:3,falls:s.falls,longestIdle:Math.round(longest)});s.free();
+      add({...stats.report(),falls:s.falls,longestIdle:Math.round(longest)});s.free();
     }
   },
   // Приказ собрать привод, когда мотор и колесо лежат далеко друг от друга.

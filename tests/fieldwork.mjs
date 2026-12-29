@@ -67,7 +67,7 @@ for(const speed of [1.5,3]){
 }
 for(const auto of [false,true]){
   const s=start();
-  if(auto)s.mind.configure({on:true});
+  if(auto)s.mind.configure({on:true,goal:false}); // без большой цели робот сам решает прокатиться
   else{buildRover(s.spawn,s.connect,new V(5,0,0));s.mind.order('rideTest')}
   const phases=new Set();
   for(let i=0;i<6500;i++){

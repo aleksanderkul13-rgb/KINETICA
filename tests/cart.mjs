@@ -31,3 +31,20 @@ for(const x of [6,-6,2]){
   assert(travel>1);
   s.free();
 }
+// Если под плитой уже есть груз, мотор нельзя вварить в него даже на один кадр.
+for(const side of [-1,1])for(const fixed of [true,false]){
+  const s=createSim({seed:11,at:new V(5,.025,-6)});
+  const center=new V(-.13,1.5,-4.73);
+  const old=center.clone().add(new V(side*.78,-1.045,.56));
+  const box=s.spawn('crate',old,undefined,{fixed});
+  s.spawn('panel',center.clone());s.mind.order('cart');
+  for(let i=0;i<60*56&&s.links.length<8;i++){
+    s.step();
+    for(const o of s.objects)if(o.type==='motor'||o.type==='wheel'){
+      assert(!box.collider.contactCollider(o.collider,0),'привод проходит сквозь груз');
+    }
+  }
+  assert.equal(s.links.length,8);
+  assert(old.distanceTo(v(box.body.translation()))<.02,'сборка сдвинула соседнюю деталь');
+  s.free();
+}

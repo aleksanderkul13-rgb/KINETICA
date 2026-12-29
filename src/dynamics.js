@@ -1,5 +1,6 @@
 import {Vector3 as V,Quaternion as Q,Matrix3 as M,MathUtils} from 'three';
 import R from '@dimforge/rapier3d-compat';
+import {real} from './rigid.js';
 
 const {clamp}=MathUtils;
 const {Average,Min,Max}=R.CoefficientCombineRule;
@@ -27,9 +28,10 @@ const arm=new M(),response=new M(),offset=new V(),impulse=new V();
 // Implicit spring at a point. W = inverse mass * I - [r]× I⁻¹ [r]×.
 // Solve against point velocity, including angular motion from the previous
 // impulse. A softer response for heavy loads still permits lifting 500 kg.
-export function pullAtPoint(body,point,target,dt,limb=false){
+export function pullAtPoint(part,point,target,dt,limb=false){
+  const body=real(part); // сваренную постройку тянет целиком
   if(!body.isDynamic())return 0;
-  const m=body.mass();
+  const m=body.mass(),slow=m>520||part.whole?.members.size>2;
   const frequency=clamp(32*(12/m)**.22,13,42);
   const k=limb?3600:m*frequency*frequency;
   const damping=2*Math.sqrt(k*m)+dt*k;
@@ -38,9 +40,10 @@ export function pullAtPoint(body,point,target,dt,limb=false){
   response.set(i.m11,i.m12,i.m13,i.m21,i.m22,i.m23,i.m31,i.m32,i.m33)
     .multiply(arm).premultiply(arm).multiplyScalar(-dt*damping);
   for(const j of [0,4,8])response.elements[j]+=1+dt*damping*body.invMass();
-  const limit=limb?Math.min(1900*dt,4.6*m):m*dt*(35+frequency*2.7);
+  // Постройку в тонну рукой не раскрутить: тяга чуть больше веса, поднимается она медленно.
+  const limit=limb?Math.min(1900*dt,4.6*m):slow?m*dt*15:m*dt*(35+frequency*2.7);
   impulse.subVectors(target,point);
-  if(!limb)impulse.clampLength(0,30/frequency);
+  if(!limb)impulse.clampLength(0,slow?.35:30/frequency);
   impulse.multiplyScalar(k).addScaledVector(body.velocityAtPoint(point),-damping)
     .multiplyScalar(dt).applyMatrix3(response.invert()).clampLength(0,limit);
   body.applyImpulseAtPoint(impulse,point,true);

@@ -1,49 +1,36 @@
 import {Vector3 as V,Quaternion as Q,MathUtils} from 'three';
-import {v,support} from './physics.js';
+import {cap,availableParts,v,support} from './physics.js';
+import {journal} from './journal.js';
 import {project,eligible} from './designer.js';
 
 export const goals={delivery:'Доставка груза',brake:'Погасить толчок',swing:'Сохранить раскачку'};
-const memoryKey='kinetica.experiments.v1';
+export const memoryKey='kinetica.experiments.v1';
 const round=n=>Math.round(n*1000)/1000;
 const {clamp}=MathUtils;
 const p=(x,y,z)=>new V(x,y,z);
 const pos=o=>v(o.body.translation());
 const weighted=(random,options)=>options[Math.floor(random()*options.length)];
 const resultKey=r=>JSON.stringify(r.design);
-const pointOk=a=>Array.isArray(a)&&a.length===3&&a.every(n=>Number.isFinite(n)&&Math.abs(n)<=5);
-function validRecord(r){
+const pointOk=(a,max=5)=>Array.isArray(a)&&a.length===3&&a.every(n=>Number.isFinite(n)&&Math.abs(n)<=max);
+const limit=(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max;
+const delivery=d=>Array.isArray(d?.edges)&&d.edges.length>0&&d.edges.length<=5&&
+  limit(d.rate,0,70000)&&limit(d.span,0,5)&&limit(d.rise,0,5)&&
+  d.edges.every(e=>e&&['spring','rope'].includes(e.kind)&&pointOk(e.anchor,16)&&pointOk(e.socket)&&
+    limit(e.length,0,16)&&limit(e.stiffness,0,14000)&&limit(e.damping,0,1450)&&Number.isInteger(e.reuse));
+export function validRecord(r){
   const d=r?.design;
-  if(r?.goal==='delivery')return Array.isArray(d?.edges)&&d.edges.length>0&&d.edges.length<=5&&
+  if(r?.goal==='delivery')return delivery(d)&&
     [d.rate,d.span,d.rise,r.gravity,r.wind,r.mass,r.score,r.miss,r.speed].every(Number.isFinite)&&
-    pointOk(r.offset)&&typeof r.pass==='boolean'&&Array.isArray(r.drafts)&&Number.isFinite(r.baseline);
+    pointOk(r.offset)&&typeof r.pass==='boolean'&&Array.isArray(r.drafts)&&r.drafts.length<=12&&r.drafts.every(x=>delivery(x?.design))&&Number.isFinite(r.baseline);
   return !!d&&Object.hasOwn(goals,r.goal)&&typeof r.pass==='boolean'&&Number.isFinite(r.score)&&
     Number.isFinite(r.gravity)&&Number.isFinite(r.wind)&&Number.isFinite(r.tail)&&Number.isFinite(r.travel)&&
     Number.isFinite(r.floor)&&Number.isInteger(d.count)&&d.count>=0&&d.count<=2&&
-    [d.k,d.d,d.span,d.slack,d.density].every(Number.isFinite)&&Array.isArray(d.edges)&&d.edges.length<=16&&
-    d.edges.every(e=>Number.isInteger(e.from)&&Number.isInteger(e.to)&&e.from>=0&&e.from<e.to&&e.to<=d.count+1&&
-      ['spring','rope'].includes(e.kind)&&pointOk(e.a)&&pointOk(e.b)&&e.length>=.05&&e.length<=6);
+    limit(d.k,1,12001)&&limit(d.d,0,1500)&&limit(d.span,0,2)&&limit(d.slack,0,1)&&Number.isInteger(d.density)&&
+    limit(d.density,1,5)&&Array.isArray(d.edges)&&d.edges.length>0&&d.edges.length<=16&&
+    d.edges.every(e=>e&&Number.isInteger(e.from)&&Number.isInteger(e.to)&&e.from>=0&&e.from<e.to&&e.to<=d.count+1&&
+      ['spring','rope'].includes(e.kind)&&pointOk(e.a)&&pointOk(e.b)&&limit(e.length,.05,6));
 }
-export function archive(storage){
-  let records=[],error='';
-  try{
-    const data=JSON.parse(storage.getItem(memoryKey)||'[]');
-    if(!Array.isArray(data)||!data.every(validRecord))throw Error();
-    records=data;
-  }catch{error='Нет доступа к памяти. Экспортируй опыты до закрытия игры.'}
-  return {
-    records,get error(){return error},
-    add(entry){
-      records.push(entry);
-      if(!error)try{storage.setItem(memoryKey,JSON.stringify(records))}
-      catch{error='Память заполнена. Сохрани опыты в файл.'}
-    },
-    clear(){
-      try{storage.removeItem(memoryKey);error='';records.length=0;return true}
-      catch{return false}
-    }
-  };
-}
-
+export function archive(storage){return journal(storage,memoryKey,validRecord)}
 // A design is a directed graph. A node may hang from the frame, from a
 // previously suspended mass, or from both. The payload is always the last node.
 function node(count,i){
@@ -177,7 +164,7 @@ export function measure(load,goal){
 export function createLab(api){
   const {robot,objects,links,attached,kit,remember,drop,conditions,storage}=api;
   const book=archive(storage);
-  let trial=null,automatic=true,ran=false,last=null;
+  let trial=null,automatic=false,ran=false,last=null;
   const direction=new V(),still=new V();
   function cancel(){
     if(trial)for(const o of trial.owned)delete o.experiment;
@@ -209,7 +196,7 @@ export function createLab(api){
     }
     const center=locate();
     ran=true;
-    if(!center||objects.length>144||links.length>287){
+    if(!center||availableParts(objects)<8||links.length>cap.links-13){
       say('Нужно свободное место для стенда и восемь деталей в запасе.');return false;
     }
     const {gravity,wind}=conditions();
@@ -245,13 +232,13 @@ export function createLab(api){
   function tick(dt){
     const t=trial;if(!t)return null;
     if(t.goal==='delivery'){
-      if(interrupted(t)||objects.length>152||links.length>300){cancel();t.say('Условия изменились. Прерву расчёт.');return null}
+      if(interrupted(t)||objects.length>cap.parts||links.length>cap.links){cancel();t.say('Условия изменились. Прерву расчёт.');return null}
       const state=t.tick(dt);t.stage=t.label();
       if(!state){cancel();return null}
       if(state.record){last=state.record;book.add(last);cancel()}
       return state.response;
     }
-    if(interrupted(t)||objects.length+(t.frame.length?3-t.sample.moving.length:8)>152||links.length-(t.sample?.joints.length||0)>287){
+    if(interrupted(t)||availableParts(objects)<(t.frame.length?3-t.sample.moving.length:8)||links.length-(t.sample?.joints.length||0)>cap.links-13){
       cancel();t.say('Условия изменились. Этот замер пропущу.');return null;
     }
     const {center,goal,wind,gravity}=t;

@@ -11,6 +11,8 @@ const tyre = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, m
 const led = new T.MeshStandardMaterial({
   vertexColors: true, emissive: 0x16f7fc, emissiveIntensity: 2, roughness: 0.35
 });
+const glass = new T.MeshStandardMaterial({ vertexColors:true, emissive:0xffdf9e, emissiveIntensity:0.5, roughness:0.4 });
+const violet = new T.MeshStandardMaterial({ vertexColors:true, emissive:0x8a5cff, emissiveIntensity:1.8, roughness:0.4 });
 const templates = new Map();
 let tags;
 
@@ -472,7 +474,267 @@ function motor(p) {
   return rotor.finish('rotor');
 }
 
-const builders = {deck,base,crate,panel,beam,pillar,wheel,gyro,motor};
+function ball(p) {
+  p.put(new T.SphereGeometry(0.35,40,26),orange,[0,0,0]);
+  p.ring(white,0.349,0.011,0);
+  p.local([0,0,0],[PI/2,0,0],()=>p.ring(white,0.349,0.011,0));
+  p.local([0,0,0],[0,0,PI/2],()=>p.ring(white,0.349,0.011,0));
+  for (const s of signs) {
+    p.disc(gun,0.075,0.012,s*0.344,24);
+    p.disc(white,0.032,0.006,s*0.351,16,led);
+  }
+}
+
+function barrel(p) {
+  p.disc(copper,0.325,0.93,0,40);
+  for (const s of signs) {
+    p.disc(orange,0.326,0.2,s*0.28,40);
+    p.ring(steel,0.33,0.02,s*0.17);
+    p.ring(gun,0.325,0.025,s*0.455);
+    p.disc(gun,0.31,0.02,s*0.468,40);
+    p.disc(steel,0.07,0.014,s*0.473,20);
+  }
+  p.radial(16,i=>{ if (i%2) p.box(ink,[0.075,0.1,0.01],[0,0,0.325]); else p.box(white,[0.075,0.1,0.01],[0,0,0.325]); });
+}
+
+function piston(p) {
+  p.box(gun,[0.5,0.07,0.5],[0,-0.365,0],0.014);
+  p.box(orange,[0.44,0.09,0.44],[0,-0.285,0],0.016);
+  p.disc(gun,0.2,0.56,0.02,36);
+  for (let k=0;k<5;k++) p.ring(steel,0.203,0.012,-0.17+k*0.095);
+  p.disc(orange,0.225,0.08,0.3,36);
+  p.disc(steel,0.15,0.03,0.35,32);
+  p.radial(4,()=>{
+    p.box(steel,[0.05,0.62,0.05],[0.205,0.0,0.205],0.008);
+    p.box(white,[0.022,0.2,0.008],[0,0.02,0.207],0,led);
+    p.stud(0.2,-0.322,0.2,0.028);
+  });
+  const rod = new Parts();
+  rod.disc(light,0.088,1,0.5,24,bright);
+  const g = rod.finish('rod');
+  g.position.y=0.33; g.scale.y=0.07;
+  return g;
+}
+
+function fan(p) {
+  p.box(gun,[0.8,0.06,0.44],[0,-0.52,0],0.012);
+  for (const s of signs) {
+    p.box(steel,[0.07,0.36,0.12],[s*0.3,-0.36,0],0.01);
+    p.stud(s*0.34,-0.482,0.15,0.026); p.stud(s*0.34,-0.482,-0.15,0.026);
+  }
+  p.local([0,0.07,0],[PI/2,0,0],()=>{
+    p.put(new T.CylinderGeometry(0.478,0.478,0.34,48,1,true),orange,[0,0,0]);
+    p.put(new T.CylinderGeometry(0.462,0.462,0.338,48,1,true).scale(-1,1,1),gun,[0,0,0]);
+    for (const s of signs) {
+      p.ring(gun,0.468,0.02,s*0.17);
+      p.ring(steel,0.3,0.007,s*0.176); p.ring(steel,0.15,0.007,s*0.176);
+      p.radial(6,()=>p.box(steel,[0.014,0.012,0.45],[0,s*0.176,0.235]));
+      p.disc(gun,0.085,0.03,s*0.176,24);
+    }
+    p.ring(white,0.482,0.006,0.1,led);
+  });
+  const rotor = new Parts();
+  for (let i=0;i<7;i++) rotor.local([0,0,0],[0,0,TAU*i/7],()=>{
+    rotor.local([0,0.24,0],[0,0.62,0],()=>rotor.box(light,[0.17,0.39,0.014],[0,0,0],0.004));
+  });
+  rotor.local([0,0,0],[PI/2,0,0],()=>rotor.disc(orange,0.09,0.16,0,24));
+  const g = rotor.finish('rotor');
+  g.position.y=0.07;
+  return g;
+}
+
+function magnet(p) {
+  p.box(gun,[0.62,0.07,0.62],[0,-0.215,0],0.014);
+  p.disc(gun,0.13,0.4,0,24);
+  for (let k=0;k<6;k++) p.ring(k%2?copper:orange,0.2,0.026,-0.13+k*0.048);
+  p.disc(steel,0.29,0.09,0.2,40);
+  p.disc(gun,0.23,0.02,0.24,40);
+  p.ring(white,0.19,0.009,0.25,led);
+  p.radial(4,()=>{
+    p.box(steel,[0.055,0.4,0.055],[0.245,0,0.245],0.01);
+    p.box(ink,[0.16,0.1,0.012],[0,-0.215,0.31]);
+    p.box(white,[0.1,0.014,0.006],[0,-0.2,0.317],0,led);
+  });
+}
+
+function jumper(p) {
+  p.box(gun,[1.2,0.08,1.2],[0,-0.11,0],0.016);
+  for (const x of signs) for (const z of signs) for (let k=0;k<3;k++) p.local([x*0.4,0,z*0.4],[0,0,0],()=>p.ring(light,0.09,0.014,-0.05+k*0.035,bright,20));
+  p.radial(4,()=>{ p.box(ink,[1.0,0.06,0.02],[0,-0.105,0.592]); for (let k=-4;k<5;k++) p.box(k%2?orange:ink,[0.1,0.045,0.008],[k*0.105,-0.105,0.603]); });
+  const cap = new Parts();
+  cap.box(orange,[1.16,0.07,1.16],[0,0,0],0.02);
+  cap.box(ink,[0.96,0.012,0.96],[0,0.034,0]);
+  for (const r of [0.13,0.26,0.39]) cap.ring(white,r,0.011,0.042,led);
+  const g = cap.finish('cap');
+  g.position.y=0.108;
+  return g;
+}
+
+function button(p) {
+  p.box(gun,[0.8,0.09,0.8],[0,-0.035,0],0.016);
+  p.box(steel,[0.68,0.03,0.68],[0,0.012,0],0.01);
+  p.radial(4,()=>{ for (let k=-2;k<3;k++) p.box(k%2?ink:orange,[0.13,0.04,0.008],[k*0.135,-0.035,0.401]); p.stud(0.35,0.02,0.35,0.022); });
+  const cap = new Parts();
+  cap.disc(orange,0.27,0.07,0,40);
+  cap.disc(copper,0.22,0.01,0.037,40);
+  cap.ring(white,0.24,0.009,0.037,led);
+  const g = cap.finish('cap');
+  g.position.y=0.05;
+  return g;
+}
+
+function gate(p) {
+  for (const s of signs) {
+    p.box(gun,[0.14,2.2,0.26],[s*1.03,0,0],0.014);
+    p.box(orange,[0.15,0.16,0.27],[s*1.03,-0.98,0],0.01);
+    for (const z of signs) p.box(white,[0.03,1.3,0.008],[s*1.03,0.1,z*0.132],0,led);
+  }
+  p.box(gun,[2.2,0.2,0.26],[0,1.0,0],0.014);
+  for (const z of signs) for (let k=-5;k<6;k++) p.box(k%2?ink:orange,[0.16,0.07,0.008],[k*0.17,1.0,z*0.132]);
+  const door = new Parts();
+  for (let k=0;k<9;k++) {
+    door.box(k%2?steel:light,[1.92,0.205,0.1],[0,-0.11-k*0.22,0],0.012);
+    for (const z of signs) door.box(gun,[1.5,0.03,0.01],[0,-0.11-k*0.22,z*0.053]);
+  }
+  const g = door.finish('door');
+  g.position.y=0.9;
+  return g;
+}
+
+function solar(p) {
+  // Клин корпуса повторяет физическую форму: спереди низко, сзади высоко.
+  p.box(gun,[1.5,0.06,0.8],[0,-0.47,0],0.012);
+  for (const s of signs) {
+    p.box(steel,[0.07,0.86,0.07],[s*0.6,-0.03,-0.33],0.008);
+    p.box(steel,[0.07,0.2,0.07],[s*0.6,-0.38,0.36],0.008);
+    p.stud(s*0.66,-0.43,0.3,0.026); p.stud(s*0.66,-0.43,-0.3,0.026);
+  }
+  p.local([0,0.09,0.055],[PI/4,0,0],()=>{
+    p.box(orange,[1.6,0.05,1.09],[0,-0.03,0],0.014);
+    p.box(gun,[1.54,0.03,1.03],[0,0.0,0]);
+    for (let x=-2;x<=2;x++) for (let z=-1;z<=1;z++) {
+      p.box(0x143a78,[0.286,0.012,0.31],[x*0.3,0.018,z*0.33],0,bright);
+      p.box(0x6fa9ee,[0.286,0.002,0.006],[x*0.3,0.026,z*0.33-0.07],0,bright);
+      p.box(0x6fa9ee,[0.286,0.002,0.006],[x*0.3,0.026,z*0.33+0.07],0,bright);
+    }
+  });
+}
+
+function battery(p) {
+  p.box(gun,[0.7,0.86,0.5],[0,-0.02,0],0.03);
+  for (const s of signs) {
+    p.box(orange,[0.705,0.09,0.505],[0,s*0.33-0.02,0],0.01);
+    p.box(steel,[0.12,0.07,0.16],[s*0.19,0.415,0],0.01);
+    p.disc(light,0.03,0.05,0.43,12,bright);
+    for (let k=0;k<6;k++) p.box(ink,[0.01,0.028,0.3],[s*0.35,-0.14+k*0.055,0]);
+  }
+  p.box(ink,[0.34,0.46,0.012],[0,-0.03,0.25]);
+  p.plate(4,0.24,[0,-0.3,0.254]);
+  const cap = new Parts();
+  cap.box(white,[0.26,1,0.012],[0,0.5,0],0,led);
+  const g = cap.finish('level');
+  g.position.set(0,-0.22,0.256);g.scale.y=0.42;
+  return g;
+}
+
+function lamp(p) {
+  p.box(gun,[0.5,0.08,0.5],[0,-0.91,0],0.016);
+  for (const x of signs) for (const z of signs) p.stud(x*0.2,-0.862,z*0.2,0.022);
+  p.disc(steel,0.05,1.44,-0.15,16);
+  p.disc(orange,0.075,0.16,-0.72,20); p.disc(gun,0.07,0.1,0.52,20);
+  p.box(orange,[0.46,0.05,0.46],[0,0.92,0],0.014);
+  p.box(gun,[0.42,0.05,0.42],[0,0.6,0],0.01);
+  p.radial(4,()=>p.box(gun,[0.035,0.3,0.035],[0.19,0.76,0.19]));
+  const bulb = new Parts();
+  bulb.put(new T.CylinderGeometry(0.15,0.13,0.26,20),white,[0,0.76,0],glass);
+  return bulb.finish('bulb');
+}
+
+function charger(p) {
+  p.box(gun,[0.8,0.12,0.4],[0,-0.74,0],0.018);
+  p.box(steel,[0.6,1.3,0.28],[0,-0.03,-0.03],0.04);
+  p.box(orange,[0.66,0.14,0.32],[0,0.66,-0.01],0.03);
+  for (const s of signs) {
+    p.box(orange,[0.05,1.18,0.3],[s*0.3,-0.06,-0.02],0.01);
+    p.box(white,[0.014,0.9,0.008],[s*0.2,-0.05,0.114],0,led);
+  }
+  p.box(ink,[0.3,0.26,0.014],[0,0.34,0.112]);
+  p.local([0,0.34,0.121],[0,0,0],()=>{ // молния на экране
+    p.local([-0.018,0.045,0],[0,0,-0.45],()=>p.box(white,[0.032,0.11,0.004],[0,0,0],0,led));
+    p.local([0.018,-0.045,0],[0,0,-0.45],()=>p.box(white,[0.032,0.11,0.004],[0,0,0],0,led));
+    p.box(white,[0.09,0.022,0.004],[0,0,0],0,led);
+  });
+  p.local([0,-0.1,0.13],[PI/2,0,0],()=>{ p.disc(gun,0.1,0.06,0,24); p.ring(white,0.075,0.008,0.032,led); });
+  for (let k=0;k<7;k++) p.box(k%2?orange:ink,[0.1,0.05,0.008],[(k-3)*0.105,-0.74,0.202]);
+}
+
+function printer(p) {
+  p.box(gun,[1.4,0.34,1],[0,-0.48,0],0.03);
+  p.box(orange,[1.405,0.05,1.005],[0,-0.33,0]);
+  for (const x of signs) for (const z of signs) p.box(steel,[0.09,0.86,0.09],[x*0.62,0.09,z*0.42],0.01);
+  p.box(gun,[1.4,0.12,1],[0,0.58,0],0.02);
+  p.box(orange,[1.2,0.03,0.8],[0,0.645,0],0.006);
+  p.box(steel,[1.16,0.03,0.78],[0,-0.29,0],0.006);
+  p.box(ink,[1.16,0.72,0.03],[0,0.1,-0.42]);
+  for (let k=-2;k<=2;k++) p.box(steel,[0.02,0.7,0.012],[k*0.24,0.1,-0.4]);
+  p.box(ink,[0.4,0.18,0.012],[-0.42,-0.49,0.5]);
+  p.box(white,[0.32,0.05,0.006],[-0.42,-0.46,0.507],0,led);
+  p.plate(5,0.5,[0.3,-0.49,0.505]);
+  p.box(white,[1.1,0.014,0.008],[0,0.525,0.505],0,led);
+  const head = new Parts();
+  head.box(steel,[1.16,0.05,0.07],[0,0.42,0]);
+  head.box(orange,[0.18,0.16,0.18],[0,0.38,0],0.02);
+  head.put(new T.ConeGeometry(0.05,0.12,16).rotateX(PI),light,[0,0.25,0],bright);
+  head.box(white,[0.03,0.03,0.03],[0,0.18,0],0,led);
+  return head.finish('head');
+}
+
+function conveyor(p) {
+  p.box(gun,[2.36,0.2,0.74],[0,-0.03,0],0.02);
+  for (const s of signs) {
+    p.box(orange,[2.4,0.16,0.07],[0,0.06,s*0.415],0.012);
+    p.box(ink,[2.1,0.04,0.01],[0,0.06,s*0.452]);
+    for (const x of signs) { p.box(steel,[0.12,0.26,0.8],[x*0.95,-0.1,0],0.01); p.stud(x*0.95,0.15,s*0.415,0.02); }
+    p.local([s*1.1,0.09,0],[PI/2,0,0],()=>p.disc(steel,0.1,0.74,0,20));
+  }
+  p.box(rubber,[2.3,0.03,0.74],[0,0.205,0],0,tyre);
+  const belt = new Parts();
+  for (let k=-4;k<=4;k++) for (const s of signs) belt.local([k*0.24,0.223,s*0.13],[0,s*0.7,0],()=>belt.box(orange,[0.05,0.006,0.34],[0,0,0]));
+  return belt.finish('belt');
+}
+
+function teleport(p) {
+  p.disc(gun,0.7,0.08,-0.02,48,housing,0.66);
+  p.disc(ink,0.6,0.02,0.03,48);
+  p.ring(orange,0.66,0.022,0.028);
+  p.radial(8,i=>{ p.box(i%2?orange:steel,[0.12,0.03,0.09],[0,0.028,0.66],0.006); });
+  const cap = new Parts();
+  for (const r of [0.2,0.36,0.52]) cap.ring(0xb9a2ff,r,0.012,0.044,violet);
+  cap.radial(6,()=>cap.box(0xb9a2ff,[0.02,0.006,0.2],[0,0.044,0.36],0,violet));
+  return cap.finish('field');
+}
+
+function drone(p) {
+  p.box(gun,[0.34,0.13,0.34],[0,0,0],0.03);
+  p.box(orange,[0.26,0.05,0.26],[0,0.075,0],0.02);
+  p.put(new T.SphereGeometry(0.06,16,12),white,[0,-0.01,0.17],led);
+  p.radial(4,()=>{
+    p.local([0,0,0],[0,PI/4,0],()=>{
+      p.box(steel,[0.05,0.035,0.4],[0,0.01,0.28]);
+      p.local([0,0.02,0.41],[0,0,0],()=>{ p.disc(gun,0.045,0.09,0,16); p.ring(orange,0.135,0.011,0.03); });
+      p.box(steel,[0.025,0.13,0.025],[0,-0.07,0.22]);
+    });
+  });
+  const blades = new T.Group();blades.name='blades';
+  for (let i=0;i<4;i++) {
+    const b = new Parts(),a=PI/4+i*PI/2;
+    b.box(light,[0.24,0.008,0.028],[0,0,0]); b.box(light,[0.028,0.008,0.24],[0,0,0]);
+    const g=b.finish('blade');g.position.set(Math.sin(a)*0.41,0.085,Math.cos(a)*0.41);blades.add(g);
+  }
+  return blades;
+}
+
+const builders = {solar,battery,lamp,charger,printer,conveyor,teleport,drone,ball,barrel,piston,fan,magnet,jumper,button,gate,deck,base,crate,panel,beam,pillar,wheel,gyro,motor};
 /** Returns a fresh hierarchy sharing immutable geometry, textures and materials. */
 export function makeModel(type) {
   if (!Object.hasOwn(builders,type)) throw new RangeError('Unknown model: '+type);

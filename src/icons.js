@@ -25,6 +25,10 @@ const shapes={
  box:'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10',
  arrow:'M9 5l7 7-7 7',expand:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5',
  plus:'M12 4v16M4 12h16',file:'M5 3h10l4 4v14H5zM9 13h6m-3-3v6',
+ sun:'M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M20 4l-2 2M6 18l-2 2',
+ moon:'M20 14A8.5 8.5 0 1 1 10 4a7 7 0 0 0 10 10z',
+ home:'M3 11 12 3l9 8M5 10v11h14V10M10 21v-6h4v6',
+ book:'M4 4h7a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-5a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h5z',
  eye:'M2 12Q12 -3 22 12 12 27 2 12zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
 };
 export function icon(name,size=20){

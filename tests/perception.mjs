@@ -3,7 +3,8 @@ import {V,Q,createWorld,addBody,dt} from '../src/physics.js';
 import {Scene} from 'three';
 import {createRobot} from '../src/robot.js';
 import {createMind} from '../src/intellect.js';
-import {intercept} from '../src/perception.js';
+import {intercept,supportTime} from '../src/perception.js';
+import {createSim} from './bench.mjs';
 import assert from 'node:assert/strict';
 
 await R.init();
@@ -48,3 +49,27 @@ for(const x of [0,3]){
 }
 mind.reset();assert.equal(mind.eyes.memory.size,0);
 robot.dispose();world.free();
+
+// При одинаковом движении мяч на стенде ещё катится, а за краем
+// переходит к свободному падению. Прогноз должен учитывать длину опоры.
+for(const stand of [true,false]){
+  const s=createSim({seed:11,stand});
+  if(!stand){
+    s.spawn('base',new V(0,.36,0),new Q(),{fixed:true});
+    s.spawn('deck',new V(0,.72,0),new Q(),{fixed:true});
+  }
+  for(let i=0;i<90;i++)s.step();
+  const p=new V(0,1.251,2.52),o=s.spawn('ball',p);
+  s.mind.configure({on:true,goal:false,create:false,invent:false});
+  for(const speed of [2.4,2.8,3.2,3.6,4,4.4,5,6]){
+    const v=new V(0,0,-speed);
+    const clear=supportTime(o,s.objects,p,v),edge=supportTime(o,s.objects,p,v.clone().negate());
+    assert(edge>0&&edge<.35&&clear>edge,'за кромкой нет опоры');
+    assert.equal(supportTime(o,[o],p,v),0);
+    o.body.setLinvel(v,true);o.body.setAngvel(new V(-speed/.35,0,0),true);
+    s.mind.eyes.reset();s.mind.eyes.update(dt);
+    const t=s.mind.eyes.threat;
+    assert(t?.o===o&&t.eta>.15&&t.eta<.8,'мяч на площадке, '+speed+' м/с');
+  }
+  s.free();
+}

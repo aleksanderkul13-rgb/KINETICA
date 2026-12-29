@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {powerSafety} from './power-safety.mjs';
 
 export default async function damageUI(page){
   const read=()=>page.evaluate(()=>window.lab.report());
@@ -76,5 +77,6 @@ export default async function damageUI(page){
   assert.equal(fixed.robot.damage.oil,1);
   assert.equal(fixed.joints,original.joints);
   assert(!fixed.fallen);
+  await powerSafety(page);
   console.log('Damage UI OK: pressure, wear, disabled mode, arm, head, control lockout, repair, undo');
 }
